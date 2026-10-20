@@ -43,6 +43,7 @@ namespace
 
     Driver::Driver(MeterInfo &mi, DriverInfo &di) : MeterCommonImplementation(mi, di)
     {
+/**/
         addStringFieldWithExtractorAndLookup(
             "status",
             "Status and error flags.",
@@ -70,7 +71,8 @@ namespace
                     },
                 },
             });
-
+/**/
+/**/
         addNumericFieldWithExtractor(
             "meter",
             "Device date time.",
@@ -81,7 +83,8 @@ namespace
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::DateTime)
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
             "total",
             "The total water consumption recorded by this meter.",
@@ -92,7 +95,8 @@ namespace
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::Volume)
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
             "total_backwards",
             "The total backward water volume recorded by this meter.",
@@ -104,35 +108,8 @@ namespace
             .set(VIFRange::AnyVolumeVIF)
             .add(VIFCombinable::BackwardFlow)
             );
-
-        addStringFieldWithExtractorAndLookup(
-            "current_status",
-            "Status and error flags. (Deprecated use status instead.)",
-            DEFAULT_PRINT_PROPERTIES | PrintProperty::INCLUDE_TPL_STATUS | PrintProperty::STATUS | PrintProperty::DEPRECATED,
-            FieldMatcher::build()
-            .set(VIFRange::ErrorFlags),
-            {
-                {
-                    {
-                        "ERROR_FLAGS",
-                        Translate::MapType::BitToString,
-                        AlwaysTrigger, MaskBits(0xffff),
-                        "OK",
-                        {
-                            { 0x01, "SW_ERROR" },
-                            { 0x02, "CRC_ERROR" },
-                            { 0x04, "SENSOR_ERROR" },
-                            { 0x08, "MEASUREMENT_ERROR" },
-                            { 0x10, "BATTERY_VOLTAGE_ERROR" },
-                            { 0x20, "MANIPULATION" },
-                            { 0x40, "LEAKAGE_OR_NO_USAGE" },
-                            { 0x80, "REVERSE_FLOW" },
-                            { 0x100, "OVERLOAD" },
-                        }
-                    },
-                },
-            });
-
+/**/
+/**/
         addStringFieldWithExtractor(
             "meter_version",
             "Meter model/version.",
@@ -141,7 +118,8 @@ namespace
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::ModelVersion)
             );
-
+/**/
+/**/
         addStringFieldWithExtractor(
             "parameter_set",
             "Parameter set.",
@@ -150,7 +128,8 @@ namespace
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::ParameterSet)
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
             "battery",
             "The battery voltage.",
@@ -161,9 +140,10 @@ namespace
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::Voltage)
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
-            "set",
+            "target",
             "The most recent billing period date.",
             DEFAULT_PRINT_PROPERTIES,
             Quantity::PointInTime,
@@ -174,9 +154,10 @@ namespace
             .set(StorageNr(1)),
             Unit::DateLT
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
-            "consumption_at_set_date",
+            "target",
             "The total water consumption at the most recent billing period date.",
             DEFAULT_PRINT_PROPERTIES,
             Quantity::Volume,
@@ -186,9 +167,10 @@ namespace
             .set(VIFRange::Volume)
             .set(StorageNr(1))
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
-            "total_backwards_at_set_date",
+            "target_backwards",
             "The total media volume that has flowed backwards at the end of the previous billing period.",
             DEFAULT_PRINT_PROPERTIES,
             Quantity::Volume,
@@ -199,9 +181,10 @@ namespace
             .set(StorageNr(1))
             .add(VIFCombinable::BackwardFlow)
             );
-
+/**/
+/**/
         addNumericFieldWithExtractor(
-            "consumption_at_history_{storage_counter - 1 counter}",
+            "target_{storage_counter}",
             "The total water consumption at the historic date.",
             DEFAULT_PRINT_PROPERTIES,
             Quantity::Volume,
@@ -211,19 +194,25 @@ namespace
             .set(VIFRange::Volume)
             .set(StorageNr(2),StorageNr(16))
             );
-
+/**/
+        /***
+         * Does not work with IoTLabs-PL wM-Bus-Gateway
+         * Do not use such calculation in realtime.
+         */
+        /*
         addNumericFieldWithCalculatorAndMatcher(
             "history_{storage_counter - 1 counter}",
             "The historic date.",
             DEFAULT_PRINT_PROPERTIES,
             Quantity::PointInTime,
-            "meter_datetime - ((storage_counter-1counter) * 1 month)",
+            "meter_datetime - ((storage_counter - 1 counter) * 1 month)",
             FieldMatcher::build()
             .set(MeasurementType::Instantaneous)
             .set(VIFRange::Volume)
             .set(StorageNr(2),StorageNr(16)),
             Unit::DateLT
             );
+/**/
     }
 }
 
