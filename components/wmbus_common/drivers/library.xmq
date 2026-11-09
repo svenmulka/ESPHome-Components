@@ -317,6 +317,11 @@ library {
             vif_range        = DateTime
         }
     }
+    /***
+     * >>> Begin --- IB-Mulka 22.10.2026
+     * wrong part of target date
+     */
+    /*
     template(id = target_date)
     {
         name         = target
@@ -329,6 +334,23 @@ library {
             storage_nr       = 1
         }
     }
+    */
+    /* Correction: target_date must be handled as Text. */
+    template(id = target_date)
+    {
+        name         = target_date
+        quantity     = Text
+        info         = 'The target date. Usually the end of the previous billing period cutoff.'
+        display_unit = date
+        match {
+            measurement_type = Instantaneous
+            vif_range        = Date
+            storage_nr       = 1
+        }
+    }
+    /***
+     * <<< End --- IB-Mulka
+     */
     template(id = total_forward_m3)
     {
         name     = total_forward
