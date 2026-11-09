@@ -3,15 +3,23 @@
 
 #include "wmbus_meter.h"
 
-namespace esphome {
-namespace wmbus_meter {
-class TelegramTrigger : public Trigger<Meter *> {
- public:
-  explicit TelegramTrigger(Meter *meter) {
-    meter->on_telegram([this, meter]() { this->trigger(meter); });
-  }
+//*****************************************************************************
+namespace esphome { namespace wmbus_meter {
+//*****************************************************************************
+
+class TelegramTrigger
+    : public Trigger<Meter*, wmbus::TelegramInfo*>
+{
+public:
+    explicit TelegramTrigger(Meter *meter)
+    {
+        meter->on_telegram([this, meter](wmbus::TelegramInfo* info)
+        {
+            this->trigger(meter, info);
+        });
+    }
 };
 
-}  // namespace wmbus_meter
-
-}  // namespace esphome
+//*****************************************************************************
+}}  // esphome { namespace wmbus_meter {
+//*****************************************************************************

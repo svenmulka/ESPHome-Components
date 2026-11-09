@@ -2,7 +2,13 @@ from esphome import codegen as cg
 from esphome import config_validation as cv
 from esphome.components import sensor
 from esphome.components.wmbus_common.drivers.loader import UNITS, FieldKind, Unit, split_unit
-from esphome.const import CONF_ACCURACY_DECIMALS, CONF_UNIT_OF_MEASUREMENT
+
+from esphome.const import (
+    CONF_ACCURACY_DECIMALS,
+    CONF_DEVICE_CLASS,
+    CONF_STATE_CLASS,
+    CONF_UNIT_OF_MEASUREMENT,
+)
 
 from . import wmbus_meter_ns
 from .base_sensor import (
@@ -15,41 +21,72 @@ from .base_sensor import (
 
 RegularSensor = wmbus_meter_ns.class_("Sensor", BaseSensor, sensor.Sensor)
 
-# The resolution meters commonly send each unit in; any other unit is a whole number.
-DEFAULT_ACCURACY_DECIMALS = {
-    Unit.M3: 3,
-    Unit.M3H: 3,
-    Unit.KWH: 3,
-    Unit.KVARH: 3,
-    Unit.KVAH: 3,
-    Unit.KW: 3,
-    Unit.KVAR: 3,
-    Unit.KVA: 3,
-    Unit.Ampere: 3,
-    Unit.FACTOR: 3,
-    Unit.C: 2,
-    Unit.Volt: 2,
-    Unit.Hertz: 2,
-    Unit.BAR: 2,
-    Unit.RH: 1,
-    Unit.DEGREE: 1,
-    Unit.Year: 1,
+# -----------------------------------------------------------------------------
+# Default sensor properties derived from the wmbusmeters unit.
+#
+# Format: Unit: (accuracy_decimals, device_class, state_class)
+#
+# None means that no default is defined for the corresponding property.
+# Explicit YAML settings always take precedence.
+#
+# Cumulative volume and energy values are assumed to be increasing counters.
+# For other applications, override the defaults in the sensor configuration.
+# -----------------------------------------------------------------------------
+UNIT_DEFAULTS = {
+    Unit.M3:      (3, "water",             "total_increasing"),
+    Unit.M3H:     (3, "volume_flow_rate",  "measurement"),
+
+    Unit.KWH:     (3, "energy",            "total_increasing"),
+    Unit.KVARH:   (3, None,                "total_increasing"),
+    Unit.KVAH:    (3, None,                "total_increasing"),
+
+    Unit.KW:      (3, "power",             "measurement"),
+    Unit.KVAR:    (3, None,                "measurement"),
+    Unit.KVA:     (3, None,                "measurement"),
+
+    Unit.Ampere:  (3, "current",           "measurement"),
+    Unit.FACTOR:  (3, None,                None),
+
+    Unit.C:       (2, "temperature",       "measurement"),
+    Unit.Volt:    (2, "voltage",           "measurement"),
+    Unit.Hertz:   (2, "frequency",         "measurement"),
+    Unit.BAR:     (2, "pressure",          "measurement"),
+
+    Unit.RH:      (1, None,                "measurement"),
+    Unit.DEGREE:  (1, None,                "measurement"),
+    Unit.Year:    (1, None,                None),
+
+    Unit.DBM:     (0, "signal_strength",   "measurement"),
 }
 
+# -----------------------------------------------------------------------------
+# Apply defaults unless explicitly configured by the user.
+# -----------------------------------------------------------------------------
 
 def unit_defaults(config):
     _, unit = split_unit(config[CONF_FIELD])
+
     if unit:
         config.setdefault(CONF_UNIT_OF_MEASUREMENT, UNITS[unit].display)
-        config.setdefault(CONF_ACCURACY_DECIMALS, DEFAULT_ACCURACY_DECIMALS.get(unit, 0))
-    else:
-        config.setdefault(CONF_ACCURACY_DECIMALS, 0)
+
+    accuracy, device_class, state_class = UNIT_DEFAULTS.get(
+        unit, (0, None, None)
+    )
+
+    config.setdefault(CONF_ACCURACY_DECIMALS, accuracy)
+
+    if device_class is not None:
+        config.setdefault(CONF_DEVICE_CLASS, device_class)
+
+    if state_class is not None:
+        config.setdefault(CONF_STATE_CLASS, state_class)
+
     return config
 
 
 CONFIG_SCHEMA = cv.All(
-    BASE_SCHEMA.extend(sensor.sensor_schema(RegularSensor)),
     unit_defaults,
+    BASE_SCHEMA.extend(sensor.sensor_schema(RegularSensor)),
 )
 
 FINAL_VALIDATE_SCHEMA = make_field_validator(FieldKind.Numeric)

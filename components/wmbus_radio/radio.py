@@ -6,19 +6,22 @@ from esphome import config_validation as cv
 from esphome.const import CONF_DATA, CONF_FORMAT, CONF_ID, CONF_TRIGGER_ID
 from esphome.cpp_generator import LambdaExpression
 
-radio_ns = cg.esphome_ns.namespace("wmbus_radio")
+radio_ns       = cg.esphome_ns.namespace("wmbus_radio")
 RadioComponent = radio_ns.class_("Radio", cg.Component)
 
 CONF_MARK_AS_HANDLED = "mark_as_handled"
-CONF_ON_FRAME = "on_frame"
+CONF_ON_FRAME  = "on_frame"
 CONF_ON_PACKET = "on_packet"
 CONF_PACKET_TRIGGER_ID = "packet_trigger_id"
 
-FramePtr = radio_ns.class_("Frame").operator("ptr")
+FramePtr     = radio_ns.class_("Frame").operator("ptr")
 FrameTrigger = radio_ns.class_("FrameTrigger", automation.Trigger.template(FramePtr))
-PacketPtr = radio_ns.class_("Packet").operator("ptr")
+
+PacketPtr     = radio_ns.class_("Packet").operator("ptr")
 PacketTrigger = radio_ns.class_("PacketTrigger", automation.Trigger.template(PacketPtr))
 
+RadioStatistics    = radio_ns.struct("RadioStatistics")
+RadioStatisticsPtr = RadioStatistics.operator("ptr").operator("const")
 
 SCHEMA = cv.Schema(
     {
@@ -47,7 +50,7 @@ async def register_radio(config):
         trig = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var, conf[CONF_MARK_AS_HANDLED])
         await automation.build_automation(
             trig,
-            [(FramePtr, "frame")],
+            [(FramePtr, "frame"), (RadioStatisticsPtr, "statistics")],
             conf,
         )
 
@@ -55,7 +58,7 @@ async def register_radio(config):
         trig = cg.new_Pvariable(conf[CONF_PACKET_TRIGGER_ID], var)
         await automation.build_automation(
             trig,
-            [(PacketPtr, "packet")],
+            [(PacketPtr, "packet"), (RadioStatisticsPtr, "statistics")],
             conf,
         )
 

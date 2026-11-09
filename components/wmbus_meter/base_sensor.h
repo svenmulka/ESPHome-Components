@@ -4,17 +4,26 @@
 
 #include "wmbus_meter.h"
 
-namespace esphome {
-namespace wmbus_meter {
-class BaseSensor : public Parented<Meter>, public Component {
- public:
-  void set_field_name(std::string field_name);
-  virtual void handle_update() = 0;
-  void set_parent(Meter *parent);
-  void dump_config() override;
+//*****************************************************************************
+namespace esphome { namespace wmbus_meter {
+//*****************************************************************************
 
- protected:
-  std::string field_name;
+class BaseSensor : public Parented<Meter>, public Component
+{
+public:
+    void set_field_name(std::string field_name);
+    void set_parent(Meter* parent);
+    void dump_config() override;
+
+    virtual void handle_update() = 0;
+
+protected:
+    std::string         field_name;
+    wmbus::FieldHandle  field_handle;
+
+    void register_field();
 };
-}  // namespace wmbus_meter
-}  // namespace esphome
+
+//*****************************************************************************
+}}  // namespace esphome { namespace wmbus_meter {
+//*****************************************************************************

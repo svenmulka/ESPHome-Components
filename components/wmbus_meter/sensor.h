@@ -3,11 +3,16 @@
 
 #include "base_sensor.h"
 
-namespace esphome {
-namespace wmbus_meter {
-class Sensor : public sensor::Sensor, public BaseSensor {
- public:
-  void handle_update();
+//*****************************************************************************
+namespace esphome { namespace wmbus_meter {
+//*****************************************************************************
+
+class Sensor : public sensor::Sensor, public BaseSensor
+{
+public:
+    void handle_update() override;
 };
-}  // namespace wmbus_meter
-}  // namespace esphome
+
+//*****************************************************************************
+}}  // namespace esphome { namespace wmbus_meter {
+//*****************************************************************************

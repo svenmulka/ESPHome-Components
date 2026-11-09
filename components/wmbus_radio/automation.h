@@ -4,25 +4,43 @@
 #include "component.h"
 #include "packet.h"
 
-namespace esphome {
-namespace wmbus_radio {
-class FrameTrigger : public Trigger<Frame *> {
- public:
-  explicit FrameTrigger(wmbus_radio::Radio *radio, bool mark_handled) {
-    radio->on_frame([this, mark_handled](Frame *frame) {
-      this->trigger(frame);
-      if (mark_handled)
-        frame->mark_as_handled();
-    });
-  }
+//*****************************************************************************
+namespace esphome { namespace wmbus_radio {
+//*****************************************************************************
+
+/******************************************************************************
+ * Triggers an automation when a wM-Bus frame is received.
+ */
+class FrameTrigger : public Trigger<Frame*, const RadioStatistics*>
+{
+public:
+    explicit FrameTrigger(wmbus_radio::Radio* radio, bool mark_handled)
+    {
+        radio->on_frame([this, mark_handled](Frame* frame, const RadioStatistics* statistics)
+        {
+            this->trigger(frame, statistics);
+
+            if (mark_handled)
+                frame->mark_as_handled();
+        });
+    }
 };
 
-class PacketTrigger : public Trigger<Packet *> {
- public:
-  explicit PacketTrigger(wmbus_radio::Radio *radio) {
-    radio->on_packet([this](Packet *packet) { this->trigger(packet); });
-  }
+/******************************************************************************
+ * Triggers an automation when a radio packet is received.
+ */
+class PacketTrigger : public Trigger<Packet*, const RadioStatistics*>
+{
+public:
+    explicit PacketTrigger(wmbus_radio::Radio* radio)
+    {
+        radio->on_packet([this](Packet* packet, const RadioStatistics* statistics)
+        { 
+            this->trigger(packet, statistics);
+        });
+    }
 };
 
-}  // namespace wmbus_radio
-}  // namespace esphome
+//*****************************************************************************
+}}  // namespace esphome { namespace wmbus_radio {
+//*****************************************************************************

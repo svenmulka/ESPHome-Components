@@ -31,11 +31,16 @@ MULTI_CONF = True
 
 
 wmbus_meter_ns = cg.esphome_ns.namespace("wmbus_meter")
-Meter = wmbus_meter_ns.class_("Meter", cg.Component)
+Meter    = wmbus_meter_ns.class_("Meter", cg.Component)
 MeterPtr = Meter.operator("ptr")
+
+wmbus_ns = cg.esphome_ns.namespace("wmbus")
+TelegramInfo    = wmbus_ns.class_("TelegramInfo")
+TelegramInfoPtr = TelegramInfo.operator("ptr")
+
 TelegramTrigger = wmbus_meter_ns.class_(
     "TelegramTrigger",
-    automation.Trigger.template(MeterPtr),
+    automation.Trigger.template(MeterPtr, TelegramInfoPtr),
 )
 
 
@@ -80,7 +85,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
-    meter = cg.new_Pvariable(config[CONF_ID])
+    meter  = cg.new_Pvariable(config[CONF_ID])
     driver = config[CONF_TYPE]
 
     # `auto` detects the driver from the first telegram.
@@ -106,7 +111,7 @@ async def to_code(config):
         trig = cg.new_Pvariable(conf[CONF_TRIGGER_ID], meter)
         await automation.build_automation(
             trig,
-            [(MeterPtr, "meter")],
+            [(MeterPtr, "meter"), (TelegramInfoPtr, "telegram")],
             conf,
         )
 
