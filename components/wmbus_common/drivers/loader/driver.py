@@ -63,7 +63,7 @@ class Driver(FieldSelection):
 
     @cached_property
     def _definition(self) -> dict:
-        return SCHEMA(parse_xmq(self.source_path.read_text()))["driver"]
+        return SCHEMA(parse_xmq(self.source_path.read_text(encoding="utf-8")))["driver"]
 
     @cached_property
     def fields(self) -> set[FieldDefinition]:
