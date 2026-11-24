@@ -54,7 +54,7 @@ struct MeterStatistics
     int8_t   noise_dbm        = 0;  // last noise floor in dBm
     int8_t   rssi_dbm         = 0;  // last RSSI in dBm
     
-    int32_t  fei_hz           = 0;  // last frequency error indication in Hz
+    float    fei_hz           = 0;  // last frequency error indication in Hz
     float    fei_mean_hz      = 0;  // smoothed FEI in Hz
     float    fei_dev_hz       = 0;  // smoothed deviation of FEI in Hz
 

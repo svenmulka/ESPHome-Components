@@ -76,6 +76,14 @@ private:
     // Read metrics from radio registers
     void read_radio_metrics(RadioMetrics& metrics);
 
+    // Read FEI value
+    int16_t read_fei_value();
+    float   read_fei_hz();
+
+    // Read AFC value
+    int16_t read_afc_value();
+    float   read_afc_hz();
+
     // internal noise floor multiple by 8
     int32_t m_noise_floor = 0;
     void smooth_noise_floor(int8_t rssi);

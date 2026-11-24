@@ -12,8 +12,9 @@
 #include "ixml.h"
 #include "records.h"
 
-namespace wmbus
-{
+//*****************************************************************************
+namespace wmbus {
+//*****************************************************************************
 
 // The L byte plus the 255 bytes it can count.
 
@@ -155,6 +156,8 @@ struct DerivedKeys
     std::array<uint8_t, 16> mac_key;
 };
 
+//*****************************************************************************
+
 struct Telegram
 {
     std::vector<uint8_t> frame;
@@ -228,4 +231,6 @@ private:
     DerivedKeys derive_keys(std::span<const uint8_t, 16> key) const;
 };
 
+//*****************************************************************************
 }  // namespace wmbus
+//*****************************************************************************

@@ -15,6 +15,15 @@
 #include "transceiver_sx1276.h"
 #include "esphome/core/log.h"
 #include "esp_timer.h"
+#include "welford_statistics.h"
+
+//*****************************************************************************
+namespace esphome { namespace wmbus_radio {
+//*****************************************************************************
+
+static const char* TAG = "SX1276";
+
+//*****************************************************************************
 
 #define SX1276_USE_SYNC_0x543d54        0
 #define SX1276_USE_SYNC_0x55543d        0
@@ -22,23 +31,29 @@
 
 #define SX1276_USE_FIX_AFC_HZ           30000
 #define SX1276_USE_AFC                  0
-#define SX1276_USE_AGC                  0
+#define SX1276_USE_AGC                  1
 #define SX1276_USE_PREAMBLE_DETECTOR    0
 #define SX1276_USE_TRIGGER_ON_PREAMBLE  0
-#define SX1276_USE_TRIGGER_ON_RSSI      0
-#define SX1276_USE_RESTART_ON_COLLISION 0
+#define SX1276_USE_TRIGGER_ON_RSSI      1
+#define SX1276_USE_RESTART_ON_COLLISION 1
 #define SX1276_USE_RESTART_ON_WAIT      0
 
-#define SX1276_USE_FIFO_LEVEL           1
+#define SX1276_USE_FIFO_LEVEL           1   // Read FIFO in chunks
+#define SX1276_USE_FIFO_EMPTY           0   // if disabled read in chunks only
 
 //*****************************************************************************
-namespace esphome { namespace wmbus_radio {
-//*****************************************************************************
 
-static const char* TAG = "SX1276";
-static constexpr uint32_t F_OSC = 32000000;
+static constexpr size_t FIFO_CHUNK_SIZE = 16;
 
-static constexpr size_t FIFO_CHUNK_SIZE = 32;
+static constexpr uint32_t F_OSC_HZ      = 32000000;
+static constexpr uint32_t F_RF_HZ       = 868950000;
+static constexpr uint32_t F_BITRATE_HZ  = 100000;
+
+static constexpr uint32_t RSSI_THRESHOLD_DBM = -90;
+static constexpr uint32_t RSSI_COLLISION_DB  = 10;
+
+static constexpr uint32_t TX_DEV_HZ     = 50000;
+static constexpr uint32_t TX_PRE_BITS   = 32;
 
 //*****************************************************************************
 
@@ -57,14 +72,24 @@ uint16_t to_uint16(uint8_t v1, uint8_t v0)
 }
 
 static
-int32_t to_freqency(uint8_t v1, uint8_t v0)
+float to_freqency(uint8_t v1, uint8_t v0)
 { 
     // convert register value to Hz
     // step = ~61.035 Hz
-    int64_t val = (int64_t)to_int16(v1, v0);
-    val *= F_OSC;
-    val /= (1 << 19);
-    return (int32_t)val;
+    float val = to_int16(v1, v0);
+    val *= F_OSC_HZ;
+    val *= 1.0/(1 << 19);
+    return val;
+}
+
+static
+float to_freqency(float val)
+{ 
+    // convert register value to Hz
+    // step = ~61.035 Hz
+    val *= F_OSC_HZ;
+    val *= 1.0/(1 << 19);
+    return val;
 }
 
 //*****************************************************************************
@@ -152,8 +177,8 @@ void SX1276::setup()
     ESP_LOGVV(TAG, "Setting radio to standby mode, FSK-Mode, FSK-Modulation, High-Frequency");
     this->write_register(Register::OP_MODE, 0b001u);
 
-    constexpr uint32_t frequency = 868950000;
-    constexpr uint32_t frf = ((uint64_t)frequency * (1 << 19)) / F_OSC;
+    constexpr uint32_t frequency = F_RF_HZ;
+    constexpr uint32_t frf = ((uint64_t)frequency * (1 << 19)) / F_OSC_HZ;
     ESP_LOGVV(TAG, "Setting radio frequency %d Hz", frequency);
     this->write_register(Register::FRF_MSB, { byte(frf, 2), byte(frf, 1), byte(frf, 0) });
 
@@ -168,13 +193,15 @@ void SX1276::setup()
     ESP_LOGVV(TAG, "setting radio and AFC bandwidth");
     this->write_register(Register::RX_BW, { rx_bw, afc_bw });
 
-    constexpr uint16_t freq_dev = 50000;
-    constexpr uint16_t frd = ((uint64_t)freq_dev * (1 << 19)) / F_OSC;
+    // Modulation hub, relevant for TX only
+    constexpr uint16_t freq_dev = TX_DEV_HZ;
+    constexpr uint16_t frd = ((uint64_t)freq_dev * (1 << 19)) / F_OSC_HZ;
     ESP_LOGVV(TAG, "Set frequency deviation %d Hz", freq_dev);
     this->write_register(Register::FDEV_MSB, { byte(frd, 1), byte(frd, 0) });
 
-    constexpr uint32_t bitrate = 100000;
-    constexpr uint32_t br = (F_OSC << 4) / bitrate;  // 1/16 steps
+    // Bitrate for RX/TX
+    constexpr uint32_t bitrate = F_BITRATE_HZ;
+    constexpr uint32_t br = (F_OSC_HZ << 4) / bitrate;  // 1/16 steps
     ESP_LOGVV(TAG, "Set bitrate %d Hz", bitrate);
     this->write_register(Register::BITRATE_FRAC, static_cast<uint8_t>(br & 0x0F));
     this->write_register(Register::BITRATE_MSB, { 
@@ -183,7 +210,7 @@ void SX1276::setup()
 
     // relevant for TX only
     ESP_LOGVV(TAG, "Set preamble length");
-    constexpr uint16_t preamble_length = 32 / 8;
+    constexpr uint16_t preamble_length = TX_PRE_BITS / 8;
     this->write_register(Register::PREAMBLE_MSB, {
         byte(preamble_length, 1), byte(preamble_length, 0)
         });
@@ -198,7 +225,7 @@ void SX1276::setup()
 #if SX1276_USE_PREAMBLE_DETECTOR
         | preamble_detector_on
 #endif
-        | preamble_detector_size_2byte
+        | preamble_detector_size_3byte
         | preamble_detector_tol
         );
 
@@ -242,7 +269,7 @@ void SX1276::setup()
         0, //100,    // 16 ms RSSI timeout
         0, //100,    // 16 ms preamble timeout
         0, //100,    // 16 ms SyncAddress timeout
-        0, //2            // 80 us delay before automatic RX restart
+        2            // 80 us delay before automatic RX restart
         });
 
 #if (SX1276_USE_SYNC_0x543d54 == 1)
@@ -293,11 +320,11 @@ void SX1276::setup()
     ESP_LOGVV(TAG, "Set RSSI smoothing");
     this->write_register(Register::RSSI_CONFIG, rssi_smothing_32);
 
-    uint8_t rssi_collision_thresh = 10;
+    uint8_t rssi_collision_thresh = RSSI_COLLISION_DB;
     ESP_LOGVV(TAG, "Set RSSI collision threshold to %d dB", (int)rssi_collision_thresh);
     this->write_register(Register::RSSI_COLLISION, rssi_collision_thresh);
 
-    int rssi_thresh = -95;
+    int rssi_thresh = RSSI_THRESHOLD_DBM;
     ESP_LOGVV(TAG, "Set RSSI threshold to %d dBm", rssi_thresh);
     this->write_register(Register::RSSI_THRESH, (uint8_t)(0 - rssi_thresh * 2));
 
@@ -385,8 +412,11 @@ void SX1276::restart_receiver()
     constexpr uint8_t restart_rx_with_pll_lock    = 1 << 5;
     this->write_register(Register::RX_CONFIG, 
         rx_config
+#if (SX1276_USE_AFC == 1)
         | restart_rx_with_pll_lock      // use of frequency changed
-      //| restart_rx_without_pll_lock   // because using no AFC
+#else
+        | restart_rx_without_pll_lock   // because using no AFC
+#endif
     );
 
     // Clear RSSI and PreambleDetect flags.
@@ -402,7 +432,7 @@ void SX1276::restart_receiver()
     // FIX AFC value
 #if (SX1276_USE_AFC == 0)
     constexpr int32_t afc_val = SX1276_USE_FIX_AFC_HZ;
-    constexpr int16_t afc_reg = ((int64_t)afc_val * (1 << 19)) / F_OSC;
+    constexpr int16_t afc_reg = ((int64_t)afc_val * (1 << 19)) / F_OSC_HZ;
     ESP_LOGVV(TAG, "Set AFC startup value %d Hz", afc_reg);
     this->write_register(Register::AFC_MSB, { byte(afc_reg, 1), byte(afc_reg, 0) });
 #endif
@@ -453,11 +483,15 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
 
     const uint32_t time_start = millis();
 
-    uint8_t  fei_cnt = 0;
-    uint16_t rssi_time = 0;
+    constexpr size_t FEI_CNT = std::size(rx_metrics.radio.fei_);
+    int16_t fei_first[FEI_CNT] = {0};
+    int16_t fei_last[2] = {0};
+    WelfordStatistics fei_stat;
+
+    uint16_t rssi_time     = 0;
     uint16_t loop_timeouts = 0;
-    uint16_t irq_flags = 0;
-    bool     got_irq = false;
+    uint16_t irq_flags     = 0;
+    bool     got_irq       = false;
 
     if (!m_synchronizer_started)
         restart_receiver();
@@ -486,7 +520,7 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
         /***
          * Read RSSI from empty channel as noise floor.
          */
-        if (!(irq_flags & IrqFlags::Rssi))
+        // if (!(irq_flags & IrqFlags::Rssi))
         {
             rssi_time += hop_ms;
             if (rssi_time++ >= rssi_ms)
@@ -527,7 +561,6 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
     rx_metrics.time.started_us = esp_timer_get_time();
     packet_timestamp(packet).sample_time();
     read_radio_metrics(rx_metrics.radio);
-    rx_metrics.radio.fei_[fei_cnt++] = rx_metrics.radio.fei_hz;
 
 #if (SX1276_USE_SYNC_0x543d54 || SX1276_USE_SYNC_0x55543d54) 
     packet_data(packet).push_back(0x54);
@@ -552,6 +585,7 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
              */
             chunk_size = FIFO_CHUNK_SIZE;
         }
+#if SX1276_USE_FIFO_EMPTY
         else if ((irq_flags & IrqFlags::FifoEmpty) == 0)
         {
             /***
@@ -559,6 +593,7 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
              */
             chunk_size = 1;
         }
+#endif
         else
         {
             /***
@@ -587,14 +622,9 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
         }
 
         /***
-         * Sample FEI
+         * Sample FEI before reading FIFO
          */
-        if (fei_cnt < 4)
-        {
-            std::array<uint8_t, 2> reg_fei{ 0x00, 0x00 };
-            read_register(Register::FEI_MSB, reg_fei);
-            rx_metrics.radio.fei_[fei_cnt++] = to_freqency(reg_fei[0], reg_fei[1]);
-        }
+        fei_last[0] = read_fei_value();
 
         /***
          * Process IRQ
@@ -605,6 +635,11 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
         std::span<uint8_t> new_data(packet_data(packet).data() + offset, chunk_size);
         read_fifo(new_data);
         rx_metrics.time.completed_us = esp_timer_get_time();
+
+        /***
+         * Sample FEI after reading FIFO
+         */
+        fei_last[1] = read_fei_value();
 
         /***
          * Check for unvalid packet or end of packet.
@@ -622,6 +657,15 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
             if (expected_size <= size)
                 break;
         }
+
+
+        if (fei_stat.count < FEI_CNT)
+            fei_first[fei_stat.count] = fei_last[0];
+        fei_stat.add(fei_last[0]);
+
+        if (fei_stat.count < FEI_CNT)
+            fei_first[fei_stat.count] = fei_last[1];
+        fei_stat.add(fei_last[1]);
     }
 
     /***
@@ -629,13 +673,19 @@ bool SX1276::receive_packet_in_task(Packet& packet, uint32_t total_wait_ms)
      */
     restart_receiver();
 
-    // Smothing of FEI
-    rx_metrics.radio.fei_hz = (2
-        + rx_metrics.radio.fei_[0]
-        + rx_metrics.radio.fei_[1]
-        + rx_metrics.radio.fei_[2]
-        + rx_metrics.radio.fei_[3]
-        ) / 4;
+    /***
+     * Finalize FEI statistics
+     */
+    rx_metrics.radio.fei_hz     = to_freqency(fei_stat.mean);
+    rx_metrics.radio.fei_dev_hz = to_freqency(fei_stat.deviation());
+    rx_metrics.radio.fei_cnt    = (uint8_t)fei_stat.count;
+
+    for (size_t i = 0; i < FEI_CNT; i++)
+        rx_metrics.radio.fei_[i] = to_freqency(fei_first[i]);
+
+    /***
+     * Finalyze the packet.
+     */
     rx_metrics.time.finalized_us = esp_timer_get_time();
     packet_metrics(packet) = rx_metrics;
     return true;
@@ -756,14 +806,9 @@ void SX1276::read_radio_metrics(RadioMetrics& metrics)
     uint16_t irq_flags = read_irq_flags();
     metrics.afc_valid = ((irq_flags & IrqFlags::PreambleDetect) != 0);
 
-    std::array<uint8_t, 2> reg_afc{ 0x00, 0x00 };
-    read_register(Register::AFC_MSB, reg_afc);
-    metrics.afc_hz = to_freqency(reg_afc[0], reg_afc[1]);
-
     // FEI must read separate from AFC register pair.
-    std::array<uint8_t, 2> reg_fei{ 0x00, 0x00 };
-    read_register(Register::FEI_MSB, reg_fei);
-    metrics.fei_hz = to_freqency(reg_fei[0], reg_fei[1]);
+    metrics.afc_hz = read_afc_hz();
+    metrics.fei_hz = read_fei_hz();
 
     std::array<uint8_t, 2> reg_irq{ 0x00, 0x00 };
     read_register(Register::IRQ_FLAGS1, reg_irq);
@@ -799,6 +844,38 @@ int8_t SX1276::get_noise_floor()
     if (val < -127)
         return (int8_t)(- 127);
     return (int8_t)(val);
+}
+
+//*****************************************************************************
+// Read FEI value
+int16_t SX1276::read_fei_value()
+{
+    std::array<uint8_t, 2> reg_fei{ 0x00, 0x00 };
+    read_register(Register::FEI_MSB, reg_fei);
+    return to_int16(reg_fei[0], reg_fei[1]);
+}
+
+float SX1276::read_fei_hz()
+{
+    std::array<uint8_t, 2> reg_fei{ 0x00, 0x00 };
+    read_register(Register::FEI_MSB, reg_fei);
+    return to_freqency(reg_fei[0], reg_fei[1]);
+}
+
+//*****************************************************************************
+// Read AFC value
+int16_t SX1276::read_afc_value()
+{
+    std::array<uint8_t, 2> reg_afc{ 0x00, 0x00 };
+    read_register(Register::AFC_MSB, reg_afc);
+    return to_int16(reg_afc[0], reg_afc[1]);
+}
+
+float SX1276::read_afc_hz()
+{
+    std::array<uint8_t, 2> reg_afc{ 0x00, 0x00 };
+    read_register(Register::AFC_MSB, reg_afc);
+    return to_freqency(reg_afc[0], reg_afc[1]);
 }
 
 //*****************************************************************************

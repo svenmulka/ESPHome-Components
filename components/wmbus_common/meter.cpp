@@ -1042,14 +1042,16 @@ std::string TelegramInfo::as_json() const
         );
     }
 
-    root["ts_ms"]     = m_timestamp.ts_ms;
-    root["noise_dbm"] = (int)m_rx_metrics.radio.noise_dbm;
-    root["rssi_dbm"]  = (int)m_rx_metrics.radio.rssi_dbm;
-    root["lna_db"]    = (int)m_rx_metrics.radio.lna_db;
-    root["afc_valid"] = m_rx_metrics.radio.afc_valid;
-    root["afc_hz"]    = m_rx_metrics.radio.afc_hz;
-    root["fei_hz"]    = m_rx_metrics.radio.fei_hz;
-    root["irq"]       = to_bcd(m_rx_metrics.radio.irq);
+    root["ts_ms"]      = m_timestamp.ts_ms;
+    root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
+    root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
+    root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
+    root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
+    root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
+    root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
+    root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
+    root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
+    root["irq"]        = to_bcd(m_rx_metrics.radio.irq);
 
     if (m_driver_name != nullptr)
         root["driver"] = m_driver_name;

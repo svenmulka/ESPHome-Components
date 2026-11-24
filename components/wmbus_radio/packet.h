@@ -50,9 +50,11 @@ struct RadioMetrics
 
     bool     afc_on     = true; // if true, then use AFC as FEI indication
     bool     afc_valid  = false;// signals successfully AFC
-    int32_t  afc_hz     = 0;    // AFC in Hz
-    int32_t  fei_hz     = 0;    // FEI in Hz
-    int32_t  fei_[4]    = {0,0,0,0};
+    float    afc_hz     = 0;    // AFC in Hz
+    float    fei_hz     = 0;    // mean of FEI in Hz
+    float    fei_dev_hz = 0;    // deviation of FEI in Hz
+    uint8_t  fei_cnt    = 0;    // number of FEI measurements per packet
+    float    fei_[8]    = {0};  // first 8 FEI samples in Hz
 
     uint16_t irq        = 0;    // RegIrqFlags1 (0x3E) : bits 15..8
                                 // RegIrqFlags2 (0x3F) : bits  7..0

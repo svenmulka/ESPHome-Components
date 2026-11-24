@@ -128,8 +128,8 @@ Timestamp& Timestamp::sample_time()
     const std::time_t now = std::time(nullptr);
 
     // Reject unsynchronized system time near the Unix epoch.
-    if (now >= 1704067200)  // 2024-01-01 00:00:00 UTC
-        this->time = now;
+    // 1704067200 == 2024-01-01 00:00:00 UTC
+    this->time = (now >= 1704067200) ? now : 0;
 
     return *this;
 }
@@ -889,17 +889,20 @@ std::string Frame::as_json() const
         );
     }
 
-    root["ts_ms"]     = m_timestamp.ts_ms;
-    root["noise_dbm"] = (int)m_rx_metrics.radio.noise_dbm;
-    root["rssi_dbm"]  = (int)m_rx_metrics.radio.rssi_dbm;
-    root["lna_db"]    = (int)m_rx_metrics.radio.lna_db;
-    root["afc_valid"] = m_rx_metrics.radio.afc_valid;
-    root["afc_hz"]    = m_rx_metrics.radio.afc_hz;
-    root["fei_hz"]    = m_rx_metrics.radio.fei_hz;
-    root["irq"]       = to_bcd(m_rx_metrics.radio.irq);
+    root["ts_ms"]      = m_timestamp.ts_ms;
+    root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
+    root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
+    root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
+    root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
+    root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
+    root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
+    root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
+    root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
+    root["irq"]        = to_bcd(m_rx_metrics.radio.irq);
 
-    root["mode"]      = std::string(toString(m_link_mode))
-                      + std::string(toString(m_block_type));
+    root["mode"] = std::string(toString(m_link_mode))
+                 + std::string(toString(m_block_type));
+
     if (m_header.dll_address)
         root["dll_address"] = to_bcd(m_header.dll_address->id);
     if (m_header.ell_address)
@@ -934,21 +937,29 @@ std::string Packet::as_json() const
 
     root["ts_ms"]     = m_timestamp.ts_ms;
     
-    root["noise_dbm"] = (int)m_rx_metrics.radio.noise_dbm;
-    root["rssi_dbm"]  = (int)m_rx_metrics.radio.rssi_dbm;
-    root["lna_db"]    = (int)m_rx_metrics.radio.lna_db;
-    root["afc_valid"] = m_rx_metrics.radio.afc_valid;
-    root["afc_hz"]    = m_rx_metrics.radio.afc_hz;
-    root["fei_hz"]    = m_rx_metrics.radio.fei_hz;
-    root["fei_0"]     = m_rx_metrics.radio.fei_[0];
-    root["fei_1"]     = m_rx_metrics.radio.fei_[1];
-    root["fei_2"]     = m_rx_metrics.radio.fei_[2];
-    root["fei_3"]     = m_rx_metrics.radio.fei_[3];
-    root["irq"]       = to_bcd(m_rx_metrics.radio.irq);
+    root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
+    root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
+    root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
+    root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
+    root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
+    root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
+    root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
+    root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
+    
+    root["fei_0"]  = m_rx_metrics.radio.fei_[0];
+    root["fei_1"]  = m_rx_metrics.radio.fei_[1];
+    root["fei_2"]  = m_rx_metrics.radio.fei_[2];
+    root["fei_3"]  = m_rx_metrics.radio.fei_[3];
+    root["fei_4"]  = m_rx_metrics.radio.fei_[4];
+    root["fei_5"]  = m_rx_metrics.radio.fei_[5];
+    root["fei_6"]  = m_rx_metrics.radio.fei_[6];
+    root["fei_7"]  = m_rx_metrics.radio.fei_[7];
 
-    root["status"]    = m_status;
-    root["mode"]      = std::string(toString(m_link_mode))
-                      + std::string(toString(m_block_type));
+    root["irq"]    = to_bcd(m_rx_metrics.radio.irq);
+    root["status"] = m_status;
+    root["mode"]   = std::string(toString(m_link_mode))
+                   + std::string(toString(m_block_type));
+
     if (m_header.dll_address)
         root["dll_address"] = to_bcd(m_header.dll_address->id);
     if (m_header.ell_address)

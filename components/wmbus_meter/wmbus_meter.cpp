@@ -422,9 +422,11 @@ void Meter::update_period()
 void Meter::update_fei()
 {
     auto& stats  = m_statistics;
-
-    constexpr float alpha = 1.0f / 16.0f;
-    const float value = static_cast<float>(stats.fei_hz);
+    const float value = stats.fei_hz;
+    const float alpha = (stats.cnt_telegrams >= 16) 
+        ? (1.0f / 16.0f) 
+        : (1.0f / stats.cnt_telegrams)
+        ;
 
     if (stats.cnt_telegrams <= 1)
     {
