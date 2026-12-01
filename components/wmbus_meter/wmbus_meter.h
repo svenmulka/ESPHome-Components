@@ -18,8 +18,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
-#include "esphome/components/wmbus_radio/component.h"
-#include "esphome/components/wmbus_common/meter.h"
+#include "components/wmbus_common/meter.h"
 
 //*****************************************************************************
 namespace esphome { namespace wmbus_meter {
@@ -49,20 +48,23 @@ struct MeterStatisticsHelper
  */
 struct MeterStatistics
 {
-    uint32_t meter_id         = 0;
+    using FrameType = wmbus::FrameType;
 
-    int8_t   noise_dbm        = 0;  // last noise floor in dBm
-    int8_t   rssi_dbm         = 0;  // last RSSI in dBm
+    FrameType frame_type     = FrameType::Unknown;
+    uint32_t  meter_id       = 0;
+
+    int8_t    noise_dbm      = 0;  // last noise floor in dBm
+    int8_t    rssi_dbm       = 0;  // last RSSI in dBm
     
-    float    fei_hz           = 0;  // last frequency error indication in Hz
-    float    fei_mean_hz      = 0;  // smoothed FEI in Hz
-    float    fei_dev_hz       = 0;  // smoothed deviation of FEI in Hz
+    float     fei_hz         = 0;  // last frequency error indication in Hz
+    float     fei_mean_hz    = 0;  // smoothed FEI in Hz
+    float     fei_dev_hz     = 0;  // smoothed deviation of FEI in Hz
 
-    size_t   cnt_telegrams    = 0;
-    size_t   cnt_missed       = 0;
+    size_t    cnt_telegrams  = 0;
+    size_t    cnt_missed     = 0;
 
-    uint32_t last_period_ms   = 0;
-    float    mean_period_ms   = 0.0f;
+    uint32_t  last_period_ms = 0;
+    float     mean_period_ms = 0.0f;
 
     ReceptionState state = ReceptionState::UNKNOWN;
 
@@ -79,16 +81,24 @@ class Meter : public Component
 {
 public:
     /**
+     * From Component
+     */
+    void dump_config() override;
+    void setup() override;
+
+    /**
      * A null spec is `type: auto`: the driver is detected 
      * from the first telegram.
      */
-    void set_driver(const wmbus::DriverSpec* spec, 
-                    uint32_t id, 
-                    std::optional<std::array<uint8_t, 16>> key);
-    void set_radio(wmbus_radio::Radio* radio);
-    
-    void dump_config() override;
-    void setup() override;
+    void set_driver(const wmbus::DriverSpec* spec);
+    void set_any_id(bool flag);
+    void set_meter_id(uint32_t id); 
+    void set_key(std::array<uint8_t, 16> key);
+
+    /**
+     * Connect with wM-Bus-Radio or M-Bus-UART
+     */
+    void set_source(wmbus::FrameSource* source);
 
     /**
      * Register for specific fields. Should be called by sensor 
@@ -99,7 +109,7 @@ public:
     /**
      * Accessors to received fields and some statistics
      */
-    std::string get_id() const;
+    std::string get_meter_id() const;
     std::string as_json();
     
     optional<std::string> get_string_field(std::string field_name);
@@ -123,12 +133,11 @@ public:
 protected:
     MeterStatistics         m_statistics;
     wmbus::MeterState       m_state;
-    wmbus_radio::Radio*     m_radio;
+    wmbus::FrameSource*     m_source = nullptr;
 
     CallbackManager<OnTelegramCallback> on_telegram_callback_manager;
 
-    virtual void handle_frame(wmbus_radio::Frame* frame);
-
+    void handle_frame(wmbus::Frame* frame);
     void update_fei();
     void update_statistics();
     void update_period();

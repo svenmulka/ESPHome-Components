@@ -74,12 +74,11 @@ void Radio::loop()
     }
 
     this->m_statistics.cnt_frames++;
-    ESP_LOGI(TAG, "Frame created (%zu bytes) [RSSI: %d, mode:%s%s]", 
+    ESP_LOGI(TAG, "Frame created (%zu bytes) [RSSI: %d, subtype:%s]", 
         frame->data().size(), (int)frame->rssi_dbm(),
-        toString(frame->link_mode()), 
-        toString(frame->block_type()));
+        toString_SubType(frame->frame_type()));
 
-    this->on_frame_callback_manager(&frame.value(), &this->m_statistics);
+    this->publish_frame(&frame.value());
 
     ESP_LOGI(TAG, "Telegram handled by %d handlers", 
         frame->frame_handlers_count());

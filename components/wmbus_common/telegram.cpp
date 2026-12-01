@@ -8,8 +8,9 @@
 #include "walk.h"
 #include "esphome/core/helpers.h"
 
-namespace wmbus
-{
+//*****************************************************************************
+namespace wmbus {
+//*****************************************************************************
 
 struct MediaType
 {
@@ -77,6 +78,8 @@ static const char* media_type_of(uint8_t type, uint16_t mfct)
     return "Unknown";
 }
 
+//*****************************************************************************
+
 const Address& Telegram::sender() const
 {
     if (tpl && tpl->address)
@@ -99,6 +102,8 @@ Address Address::parse(std::span<const uint8_t, 8> b)
 {
     return { esphome::encode_uint16(b[1], b[0]), id_of(b.subspan<2, 4>()), b[6], b[7] };
 }
+
+//*****************************************************************************
 
 static std::array<uint8_t, 8> bytes_of(const Address& a)
 {
@@ -135,17 +140,22 @@ static int ci_length(uint8_t ci)
 
 static bool is_ci_mfct_specific(uint8_t ci) { return ci >= 0xA0 && ci <= 0xB7; }
 
+//*****************************************************************************
 // The rest are manufacturer-specific payloads: no records.
 static bool carries_records(uint8_t ci)
 {
     return ci == 0x72 || ci == 0x73 || ci == 0x7A || ci == 0x7B || ci == 0x78 || ci == 0x79;
 }
 
+//*****************************************************************************
+
 static bool payload_crc_ok(std::span<const uint8_t> frame, size_t at)
 {
     const uint16_t crc = esphome::encode_uint16(frame[at + 1], frame[at]);
     return crc == wmbus::crc16_en13757(frame.subspan(at + 2));
 }
+
+//*****************************************************************************
 
 std::span<const uint8_t> Telegram::payload() const
 {
@@ -167,6 +177,8 @@ std::optional<std::span<const uint8_t>> CompactFormats::lookup(uint16_t signatur
     return {};
 }
 
+//*****************************************************************************
+
 void CompactFormats::learn(std::span<const uint8_t> bytes)
 {
     if (bytes.empty() || lookup(wmbus::crc16_en13757(bytes)))
@@ -178,7 +190,11 @@ void CompactFormats::learn(std::span<const uint8_t> bytes)
     learned_next = (uint8_t)((learned_next + 1) % LEARNED_FORMATS_KEPT);
 }
 
+//*****************************************************************************
+
 size_t Telegram::left() const { return frame.size() - pos_; }
+
+//*****************************************************************************
 
 std::optional<Dll> Dll::parse(std::span<const uint8_t> frame)
 {
@@ -186,6 +202,8 @@ std::optional<Dll> Dll::parse(std::span<const uint8_t> frame)
         return {};
     return Dll{ Address::parse(frame.subspan<2, 8>()) };
 }
+
+//*****************************************************************************
 
 std::optional<Ell> Ell::parse(std::span<const uint8_t> frame, size_t at)
 {
@@ -219,6 +237,8 @@ std::optional<Ell> Ell::parse(std::span<const uint8_t> frame, size_t at)
     ell.size = (uint8_t)(pos - at);
     return ell;
 }
+
+//*****************************************************************************
 
 std::optional<Afl> Afl::parse(std::span<const uint8_t> frame, size_t at)
 {
@@ -267,6 +287,8 @@ std::optional<Afl> Afl::parse(std::span<const uint8_t> frame, size_t at)
     afl.size = (uint8_t)(pos - at);
     return afl;
 }
+
+//*****************************************************************************
 
 std::optional<Tpl> Tpl::parse(std::span<const uint8_t> frame, size_t at)
 {
@@ -344,6 +366,8 @@ std::optional<Tpl> Tpl::parse(std::span<const uint8_t> frame, size_t at)
     return tpl;
 }
 
+//*****************************************************************************
+
 bool Telegram::parse_below_ell()
 {
     if (left() > 0 && is_ci_of_type(frame[pos_], CiType::NWL))
@@ -370,32 +394,118 @@ bool Telegram::parse_below_ell()
     return true;
 }
 
-bool Telegram::parse_envelope(std::span<const uint8_t> data)
+//*****************************************************************************
+
+bool Telegram::parse_envelope(FrameType frame_type, std::span<const uint8_t> data)
 {
-    frame.assign(data.begin(), data.end());
-    std::copy_n(data.begin(), std::min(data.size(), dll_as_received.size()), dll_as_received.begin());
+    this->frame_type = frame_type;
+    
+    switch (frame_type)
+    {
+        case FrameType::WMBUS_C1A:
+        case FrameType::WMBUS_C1B:
+        case FrameType::WMBUS_T1A:
+            // Existing wireless M-Bus parsing.
+            return parse_envelope_wmbus(data);
+
+        case FrameType::MBUS_LONG:
+            // Wired M-Bus parsing (not implemented yet).
+            return parse_envelope_mbus(data);
+
+        default:
+            return false;
+    }
+}
+
+/******************************************************************************
+ * Parses a wired M-Bus long frame and its transport layer header.
+ * Currently supports RSP_UD with CI = 0x72 (variable data structure).
+ */
+bool Telegram::parse_envelope_mbus(std::span<const uint8_t> data)
+{
+    constexpr size_t MIN_FRAME_SIZE = 21;  // Header (19) + checksum + stop
+
+    // Validate the M-Bus long frame structure.
+    if (data.size() < MIN_FRAME_SIZE)
+        return false;
+
+    if (data[0] != 0x68 || data[1] != data[2] || data[3] != 0x68)
+        return false;
+
+    const size_t frame_size = static_cast<size_t>(data[1]) + 6;
+
+    if (data.size() != frame_size || data.back() != 0x16)
+        return false;
+
+    // Currently only RSP_UD with a long transport header is supported.
+    if (data[4] != 0x08 || data[6] != 0x72)
+        return false;
+
+    // Validate the additive checksum over C, A and the data field.
+    uint8_t checksum = 0;
+
+    for (size_t i = 4; i < data.size() - 2; ++i)
+        checksum += data[i];
+
+    if (checksum != data[data.size() - 2])
+        return false;
+
+    // Preserve the complete frame including checksum and stop byte.
+    this->frame.assign(data.begin(), data.end());
+
+    this->suffix_size = 2;
+    this->pos_ = 6;  // CI field follows C and A.
+
+    // Decode the transport layer header.
+    this->tpl = Tpl::parse(this->frame, this->pos_);
+
+    if (!this->tpl || !this->tpl->address)
+        return false;
+
+    this->pos_ += this->tpl->size;
+    this->header_size = static_cast<uint16_t>(this->pos_);
+
+    return true;
+}
+
+//*****************************************************************************
+
+bool Telegram::parse_envelope_wmbus(std::span<const uint8_t> data)
+{
+    this->frame.assign(data.begin(), data.end());
+    std::copy_n(
+        data.begin(), 
+        std::min(data.size(), this->dll_as_received.size()), 
+        this->dll_as_received.begin());
 
     quirks::diehl_preprocess(*this);
-    const std::optional<Dll> link = Dll::parse(frame);
+    const std::optional<Dll> link = Dll::parse(this->frame);
     if (!link)
         return false;
-    dll = *link;
-    pos_ = Dll::SIZE;
+    
+    this->dll  = *link;
+    this->pos_ = Dll::SIZE;
 
     if (left() == 0)
         return false;
-    if (is_ci_of_type(frame[pos_], CiType::ELL))
+
+    if (is_ci_of_type(this->frame[pos_], CiType::ELL))
     {
-        ell = Ell::parse(frame, pos_);
-        if (!ell)
+        this->ell = Ell::parse(this->frame, this->pos_);
+        if (!this->ell)
             return false;
-        pos_ += ell->size;
+    
+        this->pos_ += this->ell->size;
+        
         // The layers below wait for the key.
-        if (ell->encrypted)
+        if (this->ell->encrypted)
             return true;
     }
+
     return parse_below_ell();
 }
+
+//*****************************************************************************
 
 bool Telegram::check_2f2f()
 {
@@ -406,6 +516,8 @@ bool Telegram::check_2f2f()
     pos_ += 2;
     return ok || permitted;
 }
+
+//*****************************************************************************
 
 bool Telegram::potentially_decrypt(Key& key)
 {
@@ -444,6 +556,8 @@ bool Telegram::potentially_decrypt(Key& key)
     }
 }
 
+//*****************************************************************************
+
 bool Telegram::parse_compact_apl(CompactFormats& formats)
 {
     if (left() < 2)
@@ -460,6 +574,8 @@ bool Telegram::parse_compact_apl(CompactFormats& formats)
     read_records(format, formats);
     return true;
 }
+
+//*****************************************************************************
 
 bool Telegram::decode(Key& key, CompactFormats& formats, std::optional<PayloadQuirk> quirk)
 {
@@ -496,6 +612,8 @@ bool Telegram::decode(Key& key, CompactFormats& formats, std::optional<PayloadQu
     return true;
 }
 
+//*****************************************************************************
+
 std::array<uint8_t, 16> Telegram::tpl_iv() const
 {
     std::array<uint8_t, 16> iv;
@@ -504,6 +622,8 @@ std::array<uint8_t, 16> Telegram::tpl_iv() const
     return iv;
 }
 
+//*****************************************************************************
+
 std::span<uint8_t> Telegram::encrypted_blocks(std::span<uint8_t> buffer) const
 {
     size_t num = buffer.size();
@@ -511,6 +631,8 @@ std::span<uint8_t> Telegram::encrypted_blocks(std::span<uint8_t> buffer) const
         num = std::min<size_t>(tpl->num_encr_blocks * 16, num);
     return buffer.first(num - num % 16);
 }
+
+//*****************************************************************************
 
 bool Telegram::aes_cbc_iv_decrypt(std::span<uint8_t> buffer, const Key& key) const
 {
@@ -523,6 +645,7 @@ bool Telegram::aes_cbc_iv_decrypt(std::span<uint8_t> buffer, const Key& key) con
     return true;
 }
 
+//*****************************************************************************
 // The 13 byte mode 10 nonce: M(2) ID(4) Ver(1) Type(1) 00 and the message
 // counter, which travels little endian but enters the nonce big endian.
 std::array<uint8_t, 13> Telegram::ccm_nonce() const
@@ -534,6 +657,7 @@ std::array<uint8_t, 13> Telegram::ccm_nonce() const
     return nonce;
 }
 
+//*****************************************************************************
 // RFC 3610's counter block A_i: flags 01, the nonce, i.
 static std::array<uint8_t, 16> ccm_counter_block(std::span<const uint8_t, 13> nonce, uint16_t i)
 {
@@ -544,6 +668,7 @@ static std::array<uint8_t, 16> ccm_counter_block(std::span<const uint8_t, 13> no
     return a;
 }
 
+//*****************************************************************************
 // RFC 3610 CBC-MAC with a two byte length field, masked with S0.
 std::array<uint8_t, 16> Telegram::ccm_tag(std::span<const uint8_t, 16> key, std::span<const uint8_t, 13> nonce,
                                           std::span<const uint8_t> plain) const
@@ -584,6 +709,7 @@ std::array<uint8_t, 16> Telegram::ccm_tag(std::span<const uint8_t, 16> key, std:
     return x;
 }
 
+//*****************************************************************************
 // Mode 10 (OMS profile D): AES-CTR, keystream block i = E(key, 01 || nonce || i), i from 1.
 bool Telegram::aes_ccm_decrypt(std::span<const uint8_t, 16> key)
 {
@@ -605,6 +731,8 @@ bool Telegram::aes_ccm_decrypt(std::span<const uint8_t, 16> key)
     return true;
 }
 
+//*****************************************************************************
+
 void Telegram::aes_ctr_decrypt(size_t pos, std::span<const uint8_t, 16> key)
 {
     std::array<uint8_t, 16> iv{};
@@ -623,6 +751,8 @@ void Telegram::aes_ctr_decrypt(size_t pos, std::span<const uint8_t, 16> key)
     }
 }
 
+//*****************************************************************************
+
 bool Telegram::check_mac(const DerivedKeys& derived) const
 {
     if (afl->mac.empty())
@@ -635,6 +765,8 @@ bool Telegram::check_mac(const DerivedKeys& derived) const
     const std::array<uint8_t, 16> mac = wmbus::aes_cmac(derived.mac_key, input);
     return std::equal(afl->mac.begin(), afl->mac.end(), mac.begin());
 }
+
+//*****************************************************************************
 
 DerivedKeys Telegram::derive_keys(std::span<const uint8_t, 16> key) const
 {
@@ -657,6 +789,8 @@ DerivedKeys Telegram::derive_keys(std::span<const uint8_t, 16> key) const
     return derived;
 }
 
+//*****************************************************************************
+
 void Telegram::read_records(std::optional<std::span<const uint8_t>> format, CompactFormats& formats)
 {
     records = parse_records(frame, payload(), format);
@@ -672,12 +806,16 @@ void Telegram::read_records(std::optional<std::span<const uint8_t>> format, Comp
     formats.learn(layout);
 }
 
+//*****************************************************************************
+
 IxmlEntry& Telegram::ixml_entry_for(std::span<const uint8_t> key)
 {
     const auto held =
         std::ranges::find_if(ixml_entries, [key](const IxmlEntry& e) { return std::ranges::equal(e.id, key); });
     return held != ixml_entries.end() ? *held : ixml_entries.emplace_back();
 }
+
+//*****************************************************************************
 
 bool Telegram::add_ixml_records(int base_offset, std::span<const uint8_t> bytes, const IxmlGrammar& grammar)
 {
@@ -695,6 +833,8 @@ bool Telegram::add_ixml_records(int base_offset, std::span<const uint8_t> bytes,
     }
     return true;
 }
+
+//*****************************************************************************
 
 void Status::add(std::string_view text)
 {
@@ -719,12 +859,16 @@ void Status::add(std::string_view text)
     }
 }
 
+//*****************************************************************************
+
 void Status::add(const Status& other)
 {
     ok_ |= other.ok_;
     for (const std::string& flag : other.flags_)
         add(flag);
 }
+
+//*****************************************************************************
 
 std::string Status::str() const
 {
@@ -742,4 +886,6 @@ std::string Status::str() const
     return result;
 }
 
+//*****************************************************************************
 }  // namespace wmbus
+//*****************************************************************************

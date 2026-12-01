@@ -11,6 +11,7 @@
 
 #include "ixml.h"
 #include "records.h"
+#include "frame_type.h"
 
 //*****************************************************************************
 namespace wmbus {
@@ -160,22 +161,29 @@ struct DerivedKeys
 
 struct Telegram
 {
+public:
+    /***** Public data *****/
     std::vector<uint8_t> frame;
+
+    FrameType frame_type = FrameType::Unknown;
+
     // Before diehl_preprocess rearranges it.
     std::array<uint8_t, Dll::SIZE> dll_as_received = {};
 
     Dll dll = {};
     std::optional<Ell> ell;
     std::optional<Afl> afl;
+
     // Parsed by decode when the ELL is encrypted.
     std::optional<Tpl> tpl;
 
     uint16_t header_size = 0;
     uint16_t suffix_size = 0;
 
-    bool decryption_failed = false;
+    bool   decryption_failed = false;
     Status decoding_errors;
 
+    // decoded data records <dif, vif, data, ...>
     std::vector<Record> records;
 
     // Only ixml drivers fill them.
@@ -184,10 +192,13 @@ struct Telegram
     // Payloads outside the frame; one buffer per producer, since ixml entries point into them.
     std::vector<std::vector<uint8_t>> derived;
 
+public:
+    /***** Accessors and Helper functions *****/
     std::span<const uint8_t> payload() const;
 
     // The layers up to and including the addresses.
-    bool parse_envelope(std::span<const uint8_t> data);
+    // Important: it sets also the frame type needed for later decoding.
+    bool parse_envelope(FrameType frame_type, std::span<const uint8_t> data);
 
     // `key` may be replaced by a manufacturer default key.
     bool decode(Key& key, CompactFormats& formats, std::optional<PayloadQuirk> quirk);
@@ -196,6 +207,7 @@ struct Telegram
 
     // The deepest layer's address.
     const Address& sender() const;
+
     // wmbusmeters naming, e.g. "water".
     const char* media_type() const;
 
@@ -204,8 +216,14 @@ struct Telegram
     std::array<uint8_t, 16> tpl_iv() const;
 
 private:
+    /***** Private data *****/
     size_t pos_ = 0;
     std::optional<PayloadQuirk> quirk_;
+
+private:
+    /***** Helper functions *****/
+    bool parse_envelope_mbus(std::span<const uint8_t> data);
+    bool parse_envelope_wmbus(std::span<const uint8_t> data);
 
     // What the TPL encryption binds to: the long header's address, else the DLL's.
     const Address& meter_address() const;
@@ -218,12 +236,15 @@ private:
 
     // An entry with the same key is overwritten, as upstream does.
     IxmlEntry& ixml_entry_for(std::span<const uint8_t> key);
+    
     // Also learns a full frame's layout for later compact frames.
     void read_records(std::optional<std::span<const uint8_t>> format, CompactFormats& formats);
 
     std::array<uint8_t, 13> ccm_nonce() const;
-    std::array<uint8_t, 16> ccm_tag(std::span<const uint8_t, 16> key, std::span<const uint8_t, 13> nonce,
-                                    std::span<const uint8_t> plain) const;
+    std::array<uint8_t, 16> ccm_tag(
+        std::span<const uint8_t, 16> key, 
+        std::span<const uint8_t, 13> nonce,
+        std::span<const uint8_t> plain) const;
     bool aes_ccm_decrypt(std::span<const uint8_t, 16> key);
     std::span<uint8_t> encrypted_blocks(std::span<uint8_t> buffer) const;
     void aes_ctr_decrypt(size_t pos, std::span<const uint8_t, 16> key);

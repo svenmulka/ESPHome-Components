@@ -43,7 +43,7 @@ struct RadioStatistics
 
 //*****************************************************************************
 
-class Radio : public Component
+class Radio : public Component, public wmbus::FrameSource
 {
 public:
     void setup() override;
@@ -54,12 +54,6 @@ public:
     void set_transceiver(Transceiver* transceiver) { m_transceiver = transceiver; }
 
     const RadioStatistics* statistics() const { return &m_statistics; }
-
-    using FrameCallback = void(Frame*, const RadioStatistics*);
-    void on_frame(std::function<FrameCallback>&& callback)
-    { 
-        this->on_frame_callback_manager.add(std::move(callback)); 
-    }
 
     using PacketCallback = void(Packet*, const RadioStatistics*);
     void on_packet(std::function<PacketCallback>&& callback)
@@ -75,7 +69,6 @@ protected:
     StaticTask                  m_receiver_task;
     RadioStatistics             m_statistics;
 
-    CallbackManager<FrameCallback>      on_frame_callback_manager;
     LazyCallbackManager<PacketCallback> on_packet_callback_manager;
 };
 

@@ -1,3 +1,28 @@
+# *****************************************************************************
+# wmbus_meter - Numeric measurement sensors
+#
+# YAML configuration:
+#
+#   sensor:
+#     - platform: wmbus_meter
+#       parent_id:             <meter_id>       Required
+#       field:                 <field_name>     Required
+#       name:                  <sensor_name>    Optional
+#       unit_of_measurement:   <unit>           Optional
+#       accuracy_decimals:     <decimals>       Optional
+#       device_class:          <device_class>   Optional
+#       state_class:           <state_class>    Optional
+#
+# Notes:
+#   - The field must be a numeric field supported by the meter driver.
+#   - The field name may include a unit suffix defined by wmbusmeters.
+#   - Units, precision, device class and state class are derived from
+#     the field unit where supported.
+#   - Explicit YAML settings override these automatic defaults.
+#   - Additional standard ESPHome sensor options are supported.
+#
+# *****************************************************************************
+
 from esphome import codegen as cg
 from esphome import config_validation as cv
 from esphome.components import sensor

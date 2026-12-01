@@ -1,3 +1,37 @@
+# *****************************************************************************
+# wmbus_radio - Radio component and receive automations
+#
+# YAML configuration:
+#
+#   wmbus_radio:
+#     - ...
+#       on_frame:
+#         - mark_as_handled: <boolean>   Optional, default: false
+#           then:          <actions>
+#
+#       on_packet:
+#         - then:           <actions>
+#
+# Notes:
+#   - on_packet is triggered for received radio packets before frame decoding.
+#   - on_frame is triggered for processed wireless M-Bus frames.
+#   - on_frame provides the variable "frame".
+#   - on_packet provides "packet" and "statistics".
+#   - mark_as_handled marks a frame as handled by the automation.
+#   - The Radio component implements the common FrameSource interface.
+#
+# Optional action:
+#
+#   wmbus_radio.send_frame_with_socket:
+#     id:      <radio_id>
+#     format:  <hex|raw|rtlwmbus>
+#
+#   - Sends the current frame through an ESPHome socket_transmitter.
+#   - Available only when the socket_transmitter component is installed.
+#   - Intended for automations providing the "frame" variable.
+#
+# *****************************************************************************
+
 from contextlib import suppress
 
 from esphome import automation
@@ -5,17 +39,19 @@ from esphome import codegen as cg
 from esphome import config_validation as cv
 from esphome.const import CONF_DATA, CONF_FORMAT, CONF_ID, CONF_TRIGGER_ID
 from esphome.cpp_generator import LambdaExpression
+from esphome.components.wmbus_common import FrameSource
 
-radio_ns       = cg.esphome_ns.namespace("wmbus_radio")
-RadioComponent = radio_ns.class_("Radio", cg.Component)
+wmbus_ns = cg.global_ns.namespace("wmbus")
+radio_ns = cg.esphome_ns.namespace("wmbus_radio")
+RadioComponent = radio_ns.class_("Radio", cg.Component, FrameSource)
 
 CONF_MARK_AS_HANDLED = "mark_as_handled"
 CONF_ON_FRAME  = "on_frame"
 CONF_ON_PACKET = "on_packet"
 CONF_PACKET_TRIGGER_ID = "packet_trigger_id"
 
-FramePtr     = radio_ns.class_("Frame").operator("ptr")
-FrameTrigger = radio_ns.class_("FrameTrigger", automation.Trigger.template(FramePtr))
+FramePtr     = wmbus_ns.class_("Frame").operator("ptr")
+FrameTrigger = wmbus_ns.class_("FrameTrigger", automation.Trigger.template(FramePtr))
 
 PacketPtr     = radio_ns.class_("Packet").operator("ptr")
 PacketTrigger = radio_ns.class_("PacketTrigger", automation.Trigger.template(PacketPtr))
@@ -50,7 +86,7 @@ async def register_radio(config):
         trig = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var, conf[CONF_MARK_AS_HANDLED])
         await automation.build_automation(
             trig,
-            [(FramePtr, "frame"), (RadioStatisticsPtr, "statistics")],
+            [(FramePtr, "frame")],
             conf,
         )
 
@@ -65,6 +101,7 @@ async def register_radio(config):
     return var
 
 
+# Register the socket forwarding action only when socket_transmitter is available.
 with suppress(ImportError):
     from esphome.components.socket_transmitter import (
         SOCKET_SEND_ACTION_SCHEMA,

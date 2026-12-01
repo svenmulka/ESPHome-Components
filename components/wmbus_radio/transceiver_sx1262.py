@@ -1,3 +1,29 @@
+# *****************************************************************************
+# wmbus_radio - SX1262 transceiver
+#
+# YAML configuration:
+#
+#   wmbus_radio:
+#     - radio_type:    SX1262
+#       reset_pin:     <gpio_pin>   Required
+#       dio1_pin:      <gpio_pin>   Required
+#       busy_pin:      <gpio_pin>   Required
+#       cs_pin:        <gpio_pin>   SPI configuration
+#       tcxo_voltage:  <voltage>    Optional, default: 0V
+#       rf_switch:     <boolean>    Optional, default: false
+#       use_dcdc:      <boolean>    Optional, default: true
+#       rx_boost:      <boolean>    Optional, default: false
+#
+# Notes:
+#   - Uses the common SPI transceiver configuration.
+#   - tcxo_voltage configures the external TCXO supply voltage.
+#   - A value of 0V disables TCXO voltage control.
+#   - rf_switch enables the transceiver RF switch configuration.
+#   - use_dcdc selects the internal DC-DC regulator configuration.
+#   - rx_boost enables the receiver boost configuration.
+#
+# *****************************************************************************
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins

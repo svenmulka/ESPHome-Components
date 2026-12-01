@@ -32,6 +32,39 @@ using namespace std;
 static const char* TAG = "wmbus.meter";
 
 //*****************************************************************************
+// An ambiguous mvt goes to the first match.
+const DriverSpec* detect_driver(uint16_t mfct, uint8_t version, uint8_t type);
+
+// Formula values are all doubles: an integer operator rounds, applies itself and converts back.
+double counter_value(const Record* dve, DVEntryCounterType counter);
+double datetime_literal(int year, int month, int day, int hour, int minute, int second);
+double make_date(double year, double month, double day);
+
+inline uint64_t as_integer(double v)
+{ 
+    return (uint64_t)__builtin_llround(v); 
+}
+
+inline double modulo(double l, double r)
+{ 
+    return r == 0.0 ? __builtin_nan("") : __builtin_fmod(l, r); 
+}
+
+inline double shift_left(double l, double r)
+{
+    return (r < 0.0 || r > 63.0) ? __builtin_nan("") : (double)(as_integer(l) << as_integer(r));
+}
+
+inline double shift_right(double l, double r)
+{
+    return (r < 0.0 || r > 63.0) ? __builtin_nan("") : (double)(as_integer(l) >> as_integer(r));
+}
+
+inline double bit_and(double l, double r) { return (double)(as_integer(l) & as_integer(r)); }
+inline double bit_or(double l, double r)  { return (double)(as_integer(l) | as_integer(r)); }
+inline double bit_xor(double l, double r) { return (double)(as_integer(l) ^ as_integer(r)); }
+
+//*****************************************************************************
 
 bool MatcherSpec::vif_listed(uint16_t vif) const
 {
@@ -793,7 +826,8 @@ FieldHandle MeterState::register_field(const std::string& name)
     m_slot_to_index[field->slot] = handle;
 
     ESP_LOGI(TAG, "Register field %s.%08x.%s --> %d", 
-        driver->name, (unsigned)id, name.c_str(), (unsigned)handle.index);
+        driver->name, (unsigned)meter_id, 
+        name.c_str(), (unsigned)handle.index);
 
     return handle;
 }
@@ -807,7 +841,7 @@ FieldHandle MeterState::register_field(const std::string& name)
 void MeterState::bind_driver(const DriverSpec* new_driver)
 {
     driver = new_driver;
-    formats.registered = driver->compact_formats;
+    compact_formats.registered = driver->compact_formats;
 
     /***
      * Create a new database.
@@ -817,16 +851,26 @@ void MeterState::bind_driver(const DriverSpec* new_driver)
 
 //*****************************************************************************
 
-MeterState::MeterState(
-    const DriverSpec* driver, 
-    uint32_t          meter_id, 
-    std::optional<std::array<uint8_t, 16>> key
-)
-: id(meter_id)
-, key(std::move(key))
+void MeterState::set_driver(const wmbus::DriverSpec* spec)
 {
-    if (driver != nullptr)
-        bind_driver(driver);
+    if (spec != nullptr)
+        bind_driver(spec);
+}
+
+void MeterState::set_any_id(bool flag)
+{
+    this->any_id = flag; 
+}
+
+void MeterState::set_meter_id(uint32_t id)
+{
+    this->meter_id = id;
+    this->any_id   = false;
+}
+
+void MeterState::set_key(const Key& key)
+{
+    this->key = key;
 }
 
 //*****************************************************************************
@@ -854,8 +898,12 @@ static std::vector<DetectSpec> identities_of(const Telegram& t)
 string DetectSpec::as_mvt() const
 {
     char buf[16];
-    snprintf(buf, sizeof(buf), "%c%c%c,%02x,%02x", (char)(((mfct >> 10) & 0x1f) + 64),
-             (char)(((mfct >> 5) & 0x1f) + 64), (char)((mfct & 0x1f) + 64), version, type);
+    snprintf(buf, sizeof(buf), "%c%c%c,%02x,%02x", 
+        (char)(((mfct >> 10) & 0x1f) + 64),
+        (char)(((mfct >> 5) & 0x1f) + 64), 
+        (char)((mfct & 0x1f) + 64), 
+        version, 
+        type);
     return buf;
 }
 
@@ -878,37 +926,49 @@ bool MeterState::decode_diehl_prios(Telegram& t)
 
 //*****************************************************************************
 
-Result MeterState::handle_telegram(
+Result MeterState::handle_frame(
     TelegramInfo&  info,
     const Frame&   frame
     )
 {
+    const FrameHeader& frame_header = frame.header();
+
+    info.m_frame_type = frame.frame_type();
     info.m_timestamp  = frame.timestamp();
     info.m_rx_metrics = frame.rx_metrics();
-    info.m_meter_id   = this->id;
+    info.m_meter_id   = this->meter_id;
 
     /***
      * Address parts already parsed in frame.
      */
     const auto names_us = [this](const auto& layer_address)
     { 
-        return layer_address && (layer_address->id == id);
+        return layer_address && (layer_address->id == this->meter_id);
     };
 
-    if (!frame.header().header_decoded)
+    if (!frame_header.header_decoded)
     {
         return Result::NotForThisMeter;
     }
 
-    if (!names_us(frame.header().dll_address)
-    &&  !names_us(frame.header().ell_address)
-    &&  !names_us(frame.header().tpl_address))
+    if (this->any_id)
+    {
+        auto* address = frame_header.sender();
+        if (address == nullptr)
+            return Result::NotForThisMeter;
+
+        this->meter_id = address->id;
+        info.m_meter_id = this->meter_id;
+    }
+    else if (!names_us(frame_header.dll_address)
+         &&  !names_us(frame_header.ell_address)
+         &&  !names_us(frame_header.tpl_address))
     {
         return Result::NotForThisMeter;
     }
 
     Telegram telegram;
-    if (!telegram.parse_envelope(frame.as_raw()))
+    if (!telegram.parse_envelope(frame.frame_type(), frame.as_raw()))
     {
         return Result::NotForThisMeter;
     }
@@ -920,7 +980,7 @@ Result MeterState::handle_telegram(
      */
     age_values();
 
-    if (driver == nullptr)
+    if (this->driver == nullptr)
     {
         const DriverSpec* detected = nullptr;
         string tried;
@@ -940,33 +1000,34 @@ Result MeterState::handle_telegram(
         bind_driver(detected);
     }
 
-    info.m_driver_name = driver->name;
+    info.m_driver_name = this->driver->name;
 
-    if (!telegram.decode(key, formats, driver->payload_quirk)
-    ||  ((driver->payload_quirk == PayloadQuirk::DiehlPrios) && !decode_diehl_prios(telegram)))
+    if (!telegram.decode(this->key, this->compact_formats, this->driver->payload_quirk)
+    ||  ((this->driver->payload_quirk == PayloadQuirk::DiehlPrios) && !decode_diehl_prios(telegram)))
     {
-        last_error = telegram.decryption_failed ? "decryption failed"
-            : key ? "payload not understood"
+        this->last_error = telegram.decryption_failed ? "decryption failed"
+            : this->key ? "payload not understood"
             : "encrypted, no key configured";
         if (!telegram.decoding_errors.empty())
-            last_error += " (" + telegram.decoding_errors.str() + ")";
+            this->last_error += " (" + telegram.decoding_errors.str() + ")";
         return Result::NotDecoded;
     }
 
-    timestamp = frame.timestamp();
-    rssi_dbm  = frame.rssi_dbm();
+    this->frame_type = frame.frame_type();
+    this->timestamp  = frame.timestamp();
+    this->rssi_dbm   = frame.rssi_dbm();
 
-    media_type = (driver->force_media_type != nullptr) 
-        ? driver->force_media_type 
+    this->media_type = (this->driver->force_media_type != nullptr) 
+        ? this->driver->force_media_type 
         : telegram.media_type();
-    info.m_media_type = media_type;
+    info.m_media_type = this->media_type;
 
     run_decoders(telegram);
 
     process_field_extractors(telegram, info);
 
-    decoding_errors = telegram.decoding_errors;
-    last_error.clear();
+    this->decoding_errors = telegram.decoding_errors;
+    this->last_error.clear();
     return Result::Ok;
 }
 
@@ -976,31 +1037,34 @@ string MeterState::as_json() const
 {
     JsonDocument doc;
     JsonObject root = doc.to<JsonObject>();
-    root["type"] = "meter.fields";
+    root["type"]    = is_wmbus(this->frame_type) ? "wmbus.meter" : "mbus.meter";
+    root["subtype"] = toString_SubType(this->frame_type);
 
-    if (timestamp.time.has_value())
+    if (this->timestamp.time.has_value())
     {
         root["timestamp"] = format_time(
-            (double)*timestamp.time, 
+            (double)*this->timestamp.time, 
             TimeFormat::TimestampUTC
         );
     }
     
-    root["ts_ms"]    = timestamp.ts_ms;
-    root["rssi_dbm"] = (int)rssi_dbm;
-    
-    if (driver != nullptr)
-        root["driver"] = driver->name;
-    
-    root["id"] = to_bcd(id);
+    root["ts_ms"] = this->timestamp.ts_ms;
 
-    if (media_type != nullptr)
-        root["media"] = media_type;
+    if (is_wmbus(this->frame_type))
+        root["rssi_dbm"] = (int)this->rssi_dbm;
+    
+    if (this->driver != nullptr)
+        root["driver"] = this->driver->name;
+    
+    root["id"] = to_bcd(this->meter_id);
+
+    if (this->media_type != nullptr)
+        root["media"] = this->media_type;
 
     root["_begin_"] = "========";
-    if (driver != nullptr)
+    if (this->driver != nullptr)
     {
-        for (const FieldSpec& f : driver->fields)
+        for (const FieldSpec& f : this->driver->fields)
         {
             const Value v = value(f);
             if (holds_alternative<monostate>(v))
@@ -1032,7 +1096,8 @@ std::string TelegramInfo::as_json() const
     JsonDocument doc;
     JsonObject root = doc.to<JsonObject>();
 
-    root["type"] = "meter.telegram";
+    root["type"]    = is_wmbus(m_frame_type) ? "wmbus.telegram" : "mbus.telegram";
+    root["subtype"] = toString_SubType(m_frame_type);
 
     if (m_timestamp.time.has_value())
     {
@@ -1042,16 +1107,20 @@ std::string TelegramInfo::as_json() const
         );
     }
 
-    root["ts_ms"]      = m_timestamp.ts_ms;
-    root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
-    root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
-    root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
-    root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
-    root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
-    root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
-    root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
-    root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
-    root["irq"]        = to_bcd(m_rx_metrics.radio.irq);
+    root["ts_ms"] = m_timestamp.ts_ms;
+
+    if (is_wmbus(m_frame_type))
+    {
+        root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
+        root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
+        root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
+        root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
+        root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
+        root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
+        root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
+        root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
+        root["irq"]        = to_bcd(m_rx_metrics.radio.irq);
+    }
 
     if (m_driver_name != nullptr)
         root["driver"] = m_driver_name;

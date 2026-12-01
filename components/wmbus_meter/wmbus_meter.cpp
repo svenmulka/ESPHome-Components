@@ -11,6 +11,7 @@
  ******************************************************************************
  */
 #include "wmbus_meter.h"
+#include "esphome/components/json/json_util.h"
 #include "esphome/core/alloc_helpers.h"
 #include "esphome/core/log.h"
 
@@ -24,32 +25,44 @@ static const char* TAG = "wmbus_meter";
 
 //*****************************************************************************
 
-void Meter::set_driver(
-    const wmbus::DriverSpec* spec, 
-    uint32_t id, 
-    std::optional<std::array<uint8_t, 16>> key)
+void Meter::set_driver(const wmbus::DriverSpec* spec)
 {
-    this->m_statistics.meter_id = id;
-    this->m_state = wmbus::MeterState(spec, id, std::move(key));
+    m_state.set_driver(spec);
+}
+
+void Meter::set_any_id(bool flag)
+{
+    m_state.set_any_id(flag);
+}
+
+void Meter::set_meter_id(uint32_t id)
+{
+    m_statistics.meter_id = id;
+    m_state.set_meter_id(id);
+}
+
+void Meter::set_key(std::array<uint8_t, 16> key)
+{
+    m_state.set_key(key);
 }
 
 //*****************************************************************************
 
-std::string Meter::get_id() const 
+std::string Meter::get_meter_id() const 
 { 
-    return str_sprintf("%08x", (unsigned)this->m_state.id); 
+    return str_sprintf("%08x", (unsigned)m_state.meter_id); 
 }
 
-//*****************************************************************************
-
-void Meter::set_radio(wmbus_radio::Radio* radio)
+/******************************************************************************
+ * Connect with wM-Bus-Radio or M-Bus-UART
+ */
+void Meter::set_source(wmbus::FrameSource* source)
 {
-    this->m_radio = radio;
+    this->m_source = source;
 
-    using namespace wmbus_radio;
-    m_radio->on_frame([this](Frame* frame, const RadioStatistics*) 
+    m_source->on_frame([this](wmbus::Frame* frame) 
     { 
-        return this->handle_frame(frame); 
+        this->handle_frame(frame); 
     });
 }
 
@@ -58,18 +71,18 @@ void Meter::set_radio(wmbus_radio::Radio* radio)
 void Meter::dump_config()
 {
     ESP_LOGCONFIG(TAG, "wM-Bus Meter:");
-    ESP_LOGCONFIG(TAG, "  ID: %08x", (unsigned)this->m_state.id);
-    ESP_LOGCONFIG(TAG, "  Driver: %s", this->m_state.driver == nullptr ? "auto" : this->m_state.driver->name);
-    ESP_LOGCONFIG(TAG, "  Key: %s", this->m_state.key ? "***" : "not-encrypted");
+    ESP_LOGCONFIG(TAG, "  ID: %08x", (unsigned)m_state.meter_id);
+    ESP_LOGCONFIG(TAG, "  Driver: %s", m_state.driver_name());
+    ESP_LOGCONFIG(TAG, "  Key: %s", m_state.key ? "***" : "not-encrypted");
 }
 
 //*****************************************************************************
 
-void Meter::handle_frame(wmbus_radio::Frame* frame)
+void Meter::handle_frame(wmbus::Frame* frame)
 {
     auto telegram_info = std::make_shared<wmbus::TelegramInfo>();
 
-    switch (this->m_state.handle_telegram(*telegram_info, *frame))
+    switch (m_state.handle_frame(*telegram_info, *frame))
     {
     case wmbus::Result::NotForThisMeter:
         return;
@@ -80,8 +93,8 @@ void Meter::handle_frame(wmbus_radio::Frame* frame)
         ESP_LOGW(
             TAG, 
             "Telegram from %08x could not be decoded: %s",
-            (unsigned)this->m_state.id,
-            this->m_state.last_error.c_str()
+            (unsigned)m_state.meter_id,
+            m_state.last_error.c_str()
         );
         return;
 
@@ -100,26 +113,26 @@ void Meter::handle_frame(wmbus_radio::Frame* frame)
 
 std::string Meter::as_json()
 {
-    return this->m_state.as_json();
+    return m_state.as_json();
 }
 
 //*****************************************************************************
 
 optional<std::string> Meter::get_string_field(std::string field_name)
 {
-    if (!this->m_state.timestamp.time)
+    if (!m_state.timestamp.time)
         return {};
 
     if (field_name == "media")
-        return std::string(this->m_state.media_type);
+        return std::string(m_state.media_type);
     
     if (field_name == "timestamp")
-        return wmbus::format_time((double)*this->m_state.timestamp.time, wmbus::TimeFormat::TimestampUTC);
+        return wmbus::format_time((double)*m_state.timestamp.time, wmbus::TimeFormat::TimestampUTC);
 
-    const wmbus::Value value = this->m_state.value(field_name);
+    const wmbus::Value value = m_state.value(field_name);
     if (const double* number = std::get_if<double>(&value))
     {
-        const wmbus::FieldSpec* f = this->m_state.find_field(field_name);
+        const wmbus::FieldSpec* f = m_state.find_field(field_name);
         if (f && f->json_date && !std::isnan(*number))
             return wmbus::format_time(*number, *f->json_date);
     }
@@ -134,17 +147,17 @@ optional<std::string> Meter::get_string_field(std::string field_name)
 
 optional<float> Meter::get_numeric_field(std::string field_name)
 {
-    if (!this->m_state.timestamp.time)
+    if (!m_state.timestamp.time)
         return {};
 
     // RSSI and timestamp describe the reception, not the meter, so neither is a field.
     if (field_name == "rssi_dbm")
-        return this->m_state.rssi_dbm;
+        return m_state.rssi_dbm;
 
     if (field_name == "timestamp")
-        return *this->m_state.timestamp.time;
+        return *m_state.timestamp.time;
 
-    const wmbus::Value value = this->m_state.value(field_name);
+    const wmbus::Value value = m_state.value(field_name);
     if (!std::holds_alternative<double>(value))
         return {};
 
@@ -156,13 +169,13 @@ optional<float> Meter::get_numeric_field(std::string field_name)
 
 optional<std::string> Meter::get_string_field(wmbus::FieldHandle field_handle)
 {
-    if (!this->m_state.timestamp.time)
+    if (!m_state.timestamp.time)
         return {};
 
     switch (field_handle.index)
     {
         case wmbus::FieldHandle::Timestamp:
-            return wmbus::format_time((double)*this->m_state.timestamp.time, wmbus::TimeFormat::TimestampUTC);
+            return wmbus::format_time((double)*m_state.timestamp.time, wmbus::TimeFormat::TimestampUTC);
 
         case wmbus::FieldHandle::Invalid:
             return {};
@@ -171,11 +184,11 @@ optional<std::string> Meter::get_string_field(wmbus::FieldHandle field_handle)
             break;
     }
 
-    const wmbus::Value value = this->m_state.get_value(field_handle);
+    const wmbus::Value value = m_state.get_value(field_handle);
     if (const double* number = std::get_if<double>(&value))
     {
         // Special handling to convert time to string
-        const wmbus::FieldSpec* f = this->m_state.find_field(field_handle);
+        const wmbus::FieldSpec* f = m_state.find_field(field_handle);
         if (f && f->json_date && !std::isnan(*number))
             return wmbus::format_time(*number, *f->json_date);
     }
@@ -190,10 +203,10 @@ optional<std::string> Meter::get_string_field(wmbus::FieldHandle field_handle)
 
 optional<float> Meter::get_numeric_field(wmbus::FieldHandle field_handle)
 {
-    if (!this->m_state.timestamp.time)
+    if (!m_state.timestamp.time)
         return {};
 
-    const wmbus::Value value = this->m_state.get_value(field_handle);
+    const wmbus::Value value = m_state.get_value(field_handle);
     if (!std::holds_alternative<double>(value))
         return {};
 
@@ -205,7 +218,7 @@ optional<float> Meter::get_numeric_field(wmbus::FieldHandle field_handle)
 
 wmbus::FieldHandle Meter::register_field(const std::string& name)
 {
-    return this->m_state.register_field(name);
+    return m_state.register_field(name);
 }
 
 /******************************************************************************
@@ -270,9 +283,11 @@ void Meter::update_telegram_received(const wmbus::TelegramInfo* info)
     auto& stats  = m_statistics;
     auto& helper = m_statistics.m_helper;
 
+    stats.frame_type = info->frame_type();
+    stats.meter_id   = info->meter_id();
+
     stats.noise_dbm = rx_metrics.radio.noise_dbm;
     stats.rssi_dbm  = rx_metrics.radio.rssi_dbm;
-//  stats.fei_hz    = (rx_metrics.radio.afc_on && rx_metrics.radio.afc_valid) 
     stats.fei_hz    = (rx_metrics.radio.afc_on) 
         ? rx_metrics.radio.afc_hz
         : rx_metrics.radio.fei_hz;
@@ -449,27 +464,32 @@ std::string MeterStatistics::as_json(const char* name) const
     JsonDocument doc;
     JsonObject root = doc.to<JsonObject>();
 
-    root["type"] = "meter.statistics";
+    root["type"]    = is_wmbus(frame_type) ? "wmbus.statistics" : "mbus.statistics";
+    root["subtype"] = toString_SubType(frame_type);
+
     if (name)
         root["name"] = name;
 
     root["meter_id"] = wmbus::to_bcd(meter_id);
 
-    if (cnt_telegrams == 0)
+    if (is_wmbus(frame_type))
     {
-        root["noise_dbm"]   = nullptr;
-        root["rssi_dbm"]    = nullptr;
-        root["fei_hz"]      = nullptr;
-        root["fei_mean_hz"] = nullptr;
-        root["fei_dev_hz"]  = nullptr;
-    }
-    else
-    {
-        root["noise_dbm"]   = (int)noise_dbm;
-        root["rssi_dbm"]    = (int)rssi_dbm;
-        root["fei_hz"]      = (int)fei_hz;
-        root["fei_mean_hz"] = (int)fei_mean_hz;
-        root["fei_dev_hz"]  = (int)fei_dev_hz;
+        if (cnt_telegrams == 0)
+        {
+            root["noise_dbm"]   = nullptr;
+            root["rssi_dbm"]    = nullptr;
+            root["fei_hz"]      = nullptr;
+            root["fei_mean_hz"] = nullptr;
+            root["fei_dev_hz"]  = nullptr;
+        }
+        else
+        {
+            root["noise_dbm"]   = (int)noise_dbm;
+            root["rssi_dbm"]    = (int)rssi_dbm;
+            root["fei_hz"]      = (int)fei_hz;
+            root["fei_mean_hz"] = (int)fei_mean_hz;
+            root["fei_dev_hz"]  = (int)fei_dev_hz;
+        }
     }
 
     root["cnt_telegrams"] = cnt_telegrams;

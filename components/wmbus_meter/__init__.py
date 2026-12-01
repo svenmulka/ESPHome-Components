@@ -1,3 +1,24 @@
+# *****************************************************************************
+# wmbus_meter - ESPHome meter component
+#
+# YAML configuration:
+#
+#   wmbus_meter:
+#     - id:           <component_id>    Required
+#       source_id:    <source_id>       Optional if unambiguous
+#       meter_id:     <hex_id | any>    Required
+#       type:         <driver_name>     Required
+#       key:          <hex_key>         Optional
+#       on_telegram:  <automation>      Optional
+#
+# Notes:
+#   - The meter ID is interpreted as a hexadecimal number.
+#   - "any" disables meter ID filtering.
+#   - The source can be wmbus_radio or mbus.
+#   - The meter driver determines the available measurement fields.
+#
+# *****************************************************************************
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation
@@ -7,7 +28,7 @@ from esphome.components.wmbus_common.drivers.loader import (
     DriverManager,
     validate_meter_type,
 )
-from esphome.components.wmbus_radio import RadioComponent
+from esphome.components.wmbus_common import FrameSource
 from esphome.const import (
     CONF_ID,
     CONF_KEY,
@@ -17,14 +38,14 @@ from esphome.const import (
 )
 from esphome.core import HexInt
 
-CONF_METER_ID = "meter_id"
-CONF_RADIO_ID = "radio_id"
-CONF_FIELDS = "fields"
+CONF_SOURCE_ID   = "source_id"
+CONF_METER_ID    = "meter_id"
+CONF_FIELDS      = "fields"
 CONF_ON_TELEGRAM = "on_telegram"
 
 CODEOWNERS = ["@kubasaw"]
 
-DEPENDENCIES = ["wmbus_radio"]
+DEPENDENCIES = []
 AUTO_LOAD = ["sensor", "text_sensor"]
 
 MULTI_CONF = True
@@ -54,7 +75,13 @@ def hex_key_validator(key):
 
 
 def meter_id_validator(meter_id):
+    """Validate a hexadecimal meter ID or accept 'any' as a wildcard."""
+    
     meter_id = cv.string(meter_id).lower().removeprefix("0x")
+
+    if meter_id in ("any", "*"):
+        return None
+
     meter_id = cv.Length(1, 8)(meter_id)
 
     try:
@@ -70,7 +97,7 @@ def meter_id_validator(meter_id):
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(Meter),
-        cv.GenerateID(CONF_RADIO_ID): cv.use_id(RadioComponent),
+        cv.GenerateID(CONF_SOURCE_ID): cv.use_id(FrameSource),
         cv.Required(CONF_METER_ID): meter_id_validator,
         cv.Required(CONF_TYPE): validate_meter_type,
         cv.Optional(CONF_KEY): cv.Any(
@@ -95,16 +122,20 @@ async def to_code(config):
         index = DriverManager.registry_index(driver)
         spec = cg.RawExpression(f"wmbus::registered_drivers[{index}] /* {driver.name} */")
 
-    key = config.get(CONF_KEY)
-    bytes_or_nothing = cg.ArrayInitializer(*map(HexInt, key)) if key else None
-    cg.add(
-        meter.set_driver(
-            spec, config[CONF_METER_ID], cg.ArrayInitializer(bytes_or_nothing)
-        )
-    )
+    cg.add(meter.set_driver(spec))
 
-    radio = await cg.get_variable(config[CONF_RADIO_ID])
-    cg.add(meter.set_radio(radio))
+    # Keep the default wildcard selection if no specific meter ID is configured.
+    meter_id = config.get(CONF_METER_ID)
+    if meter_id is not None:
+        cg.add(meter.set_meter_id(meter_id))
+
+    # Configure the encryption key only if explicitly provided.
+    key = config.get(CONF_KEY)
+    if key is not None:
+        cg.add(meter.set_key(cg.ArrayInitializer(*map(HexInt, key))))
+
+    source = await cg.get_variable(config[CONF_SOURCE_ID])
+    cg.add(meter.set_source(source))
     await cg.register_component(meter, config)
 
     for conf in config.get(CONF_ON_TELEGRAM, []):

@@ -1,3 +1,22 @@
+# *****************************************************************************
+# wmbus_radio - SX1276 transceiver
+#
+# YAML configuration:
+#
+#   wmbus_radio:
+#     - radio_type: SX1276
+#       reset_pin:  <gpio_pin>   Required
+#       dio1_pin:   <gpio_pin>   Required
+#       cs_pin:     <gpio_pin>   SPI configuration
+#
+# Notes:
+#   - Uses the common SPI transceiver configuration.
+#   - The former "irq_pin" option is renamed to "dio1_pin".
+#   - The legacy option is scheduled for removal in ESPHome 2027.3.0.
+#   - No additional SX1276-specific YAML options are defined.
+#
+# *****************************************************************************
+
 from esphome import config_validation as cv
 from esphome.const import CONF_IRQ_PIN
 

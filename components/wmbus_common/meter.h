@@ -1,11 +1,13 @@
 /******************************************************************************
  * Modified by Ingenieurbüro Sven Mulka
  * Changes:
- * 24.10.26 SM Reformatting the code
- *             Separate TelegramInfo from MeterState
- * 09.11.26 SM Hold RX metrics per packet / frame / telegram
- *             Hold RX metrics per meter
- *             Handle packets direct by transceiver.
+ * 24.10.26 SM  Reformatting the code
+ *              Separate TelegramInfo from MeterState
+ * 09.11.26 SM  Hold RX metrics per packet / frame / telegram
+ *              Hold RX metrics per meter
+ *              Handle packets direct by transceiver.
+ * 28.11.26 SM  Split MeterState constructor in separate setters for driver,
+ *              meter_id, key and any_key.
  * 
  * TODO: Add more comments and hints of implementation.
  ******************************************************************************
@@ -23,7 +25,7 @@
 
 #include "records.h"
 #include "telegram.h"
-#include "components/wmbus_radio/packet.h"
+#include "frame.h"
 #include "wmbusmeters_generated/registry.h"
 
 //*****************************************************************************
@@ -224,10 +226,12 @@ struct DecoderSpec
 // XMQ's `*` in an mvt's version or type.
 constexpr uint8_t DETECT_ANY = 0xff;
 
-// One `detect { mvt = APA,05,06 }` line; also the identity read out of a frame.
+/**
+ * One `detect { mvt = APA, 05, 06 }` line; also the identity read out of a frame.
+ */
 struct DetectSpec
 {
-    // Do not change the order of the elements.
+    /*** Do not change the order of the elements. ***/
 
     uint16_t mfct;
     uint8_t  version;
@@ -240,7 +244,7 @@ struct DetectSpec
 
 struct DriverSpec
 {
-    // Do not change the order of the elements.
+    /*** Do not change the order of the elements. ***/
     
     const char*                     name;
     std::span<const DetectSpec>     detect;
@@ -259,15 +263,18 @@ struct DriverSpec
  * The data is retained only until the deferred telegram
  * callback has completed.
  */
-class TelegramInfo
+struct TelegramInfo
 {
     friend struct MeterState;
-    using Timestamp = esphome::wmbus_radio::Timestamp;
-    using RxMetrics = esphome::wmbus_radio::RxMetrics;
+    using Timestamp = wmbus::Timestamp;
+    using RxMetrics = wmbus::RxMetrics;
+    using FrameType = wmbus::FrameType;
 
-public:
-    // Serializes only the fields present in this telegram.
+    // Serializes the fields present in this telegram.
     std::string as_json() const;
+
+    // Returns the underlined frame type.
+    FrameType frame_type() const { return m_frame_type; }
 
     // Returns the timestamp of this telegram.
     const Timestamp& timestamp()  const { return m_timestamp;  }
@@ -276,7 +283,14 @@ public:
     // Returns the received signal strength in dBm.
     int8_t rssi_dbm() const { return m_rx_metrics.radio.rssi_dbm; }
 
-private:
+    uint32_t meter_id()       const { return m_meter_id; }
+    const char* driver_name() const { return m_driver_name; }
+    const char* media_type()  const { return m_media_type; }
+
+protected:
+    // Type of received frame incl. subtypes like LinkMode, BlockType.
+    FrameType m_frame_type = FrameType::Unknown;
+
     // Timestamp of this telegram; empty until system time is unknown.
     Timestamp m_timestamp;
 
@@ -332,85 +346,129 @@ private:
 
 struct MeterState
 {
-    using Timestamp = esphome::wmbus_radio::Timestamp;
-    using RxMetrics = esphome::wmbus_radio::RxMetrics;
-    using Frame = esphome::wmbus_radio::Frame;
+    using Timestamp = wmbus::Timestamp;
+    using RxMetrics = wmbus::RxMetrics;
+    using Frame     = wmbus::Frame;
+    using FrameType = wmbus::FrameType;
 
-    const DriverSpec* driver = nullptr;
+    /**
+     * Provide setters for individal initializing.
+     * set_meter_id() resets also any_id to false.
+     */
+    void set_driver(const wmbus::DriverSpec* spec);
+    void set_any_id(bool flag);
+    void set_meter_id(uint32_t id); 
+    void set_key(const Key& key);
 
-    uint32_t id = 0;
-    Key      key;
+    /**
+     * The frame comes in without its link-layer CRCs for wM-Bus.
+     * In case of wired M-Bus it is the complete frame with CRC.
+     */
+    Result handle_frame(TelegramInfo& info, const Frame& frame);
 
-    // Of the last decoded telegram; empty until one is.
-    Timestamp       timestamp;
-    int8_t          rssi_dbm = 0;
-    const char*     media_type = nullptr;
-    Status          decoding_errors;
-    std::string     last_error;
-
-    // Outlives the telegram: a compact frame refers to a layout learned earlier.
-    CompactFormats formats;
-
-    // A null driver is `type: auto`: detected from the first telegram for this id.
-    MeterState() = default;
-    MeterState(
-        const DriverSpec* driver, 
-        uint32_t          meter_id, 
-        std::optional<std::array<uint8_t, 16>> key
-        );
-
-    // The frame comes in without its link-layer CRCs.
-    Result handle_telegram(
-        TelegramInfo&   info,
-        const Frame&    frame
-        );
-
-    // {"media": "water", "total_m3": 12.5, "status": "OK"}; dates as upstream writes them.
+    /**
+     * Get gathered data of the meter as JSON string.
+     */
     std::string as_json() const;
 
-    // Monostate when absent or unfilled; a STATUS field comes out assembled from the others.
+    /**
+     * Get drivers name.
+     */
+    const char* driver_name() const { return (driver != nullptr) ? driver->name : "auto"; }
+
+    /**
+     * Monostate when absent or unfilled; 
+     * a STATUS field comes out assembled from the others.
+     */
     Value value(const std::string& name) const;
 
-    // NaN when the slot has none.
+    /**
+     * NaN when the slot has none.
+     */
     double field_value(uint16_t slot) const;
 
+    /**
+     * Get field specification from driver.
+     */
     const FieldSpec* find_field(const std::string& name) const;
     const FieldSpec* find_field(FieldHandle handle) const;
 
-    /***
+    /**
      * Faster access to field content by FieldHandle 
      */
     Value get_value(FieldHandle handle) const;
 
-    /***
+    /**
      * Register for a specific field by name.
      */
     FieldHandle register_field(const std::string& name);
-    
 
-private:
-    void bind_driver(const DriverSpec* new_driver);
+    /***** Meter specific values *****/
+    /**
+     * Holds the last received frame type used by meter
+     * incl. subtypes like LinkMode, BlockType.
+     */
+    FrameType frame_type = FrameType::Unknown;
 
-    Value value(const FieldSpec& field) const;
+    /**
+     * Holds the timestamp of last received telegram.
+     */
+    Timestamp timestamp;
 
-    std::string status_field(const std::string& stored) const;
+    /**
+     * Holds the signal strength in dBm of last received telegram from wM-Bus.
+     */
+    int8_t rssi_dbm = 0;
 
-    void set_text_by_name(const char* field_name, const std::string& value);
+    /**
+     * Holds a string to media type based on last received telegram.
+     */
+    const char* media_type = nullptr;
 
-    void run_decoders(Telegram& telegram);
-    
-    void process_field_extractors(Telegram& telegram, TelegramInfo& info);
+    /**
+     * If true the disables the filtering for a specific Meter-ID.
+     */
+    bool any_id = true;
 
-    bool decode_diehl_prios(Telegram& telegram);
+    /**
+     * Holds the configured Meter-ID or the last received Meter-ID
+     * depending on any_id flag.
+     * Meter ID as BCD code.
+     */
+    uint32_t meter_id = 0;
 
-    /***
+    /**
+     * Holds the driver specification.
+     * Null means auto driver selection.
+     */
+    const DriverSpec* driver = nullptr;
+
+    /**
+     * Outlives the telegram: a compact frame refers to a layout learned earlier.
+     */
+    CompactFormats compact_formats;
+
+    /**
+     * Holds the optional AES key for telegram decryption.
+     * Defaults to an empty key (no decryption key configured).
+     */
+    Key key;
+
+    /**
+     * Holds the last errors. 
+     */
+    Status      decoding_errors;
+    std::string last_error;
+
+protected:
+    /**
      * General accessors to Values
      */
     Value get_value(uint16_t slot) const;
     void  set_value(uint16_t slot, const Value& value);
     void  age_values();
 
-    enum ValueAge : uint8_t  { New = 0, Unknown = 200, Unavailable = 0xFF };
+    enum ValueAge : uint8_t { New = 0, Unknown = 200, Unavailable = 0xFF };
 
     struct StoredValue
     {
@@ -424,42 +482,18 @@ private:
 
     // Stores only values requested by sensors.
     std::vector<StoredValue> m_values;
+
+    /***
+     * Helper functions
+     */
+    void bind_driver(const DriverSpec* new_driver);
+    Value value(const FieldSpec& field) const;
+    std::string status_field(const std::string& stored) const;
+    void set_text_by_name(const char* field_name, const std::string& value);
+    void run_decoders(Telegram& telegram);
+    void process_field_extractors(Telegram& telegram, TelegramInfo& info);
+    bool decode_diehl_prios(Telegram& telegram);
 };
-
-//*****************************************************************************
-// An ambiguous mvt goes to the first match.
-const DriverSpec* detect_driver(uint16_t mfct, uint8_t version, uint8_t type);
-
-// Formula values are all doubles: an integer operator rounds, applies itself and converts back.
-double counter_value(const Record* dve, DVEntryCounterType counter);
-double datetime_literal(int year, int month, int day, int hour, int minute, int second);
-double make_date(double year, double month, double day);
-
-inline uint64_t as_integer(double v)
-{ 
-    return (uint64_t)__builtin_llround(v); 
-}
-
-inline double modulo(double l, double r)
-{ 
-    return r == 0.0 ? __builtin_nan("") : __builtin_fmod(l, r); 
-}
-
-inline double shift_left(double l, double r)
-{
-    return (r < 0.0 || r > 63.0) ? __builtin_nan("") : (double)(as_integer(l) << as_integer(r));
-}
-
-inline double shift_right(double l, double r)
-{
-    return (r < 0.0 || r > 63.0) ? __builtin_nan("") : (double)(as_integer(l) >> as_integer(r));
-}
-
-inline double bit_and(double l, double r) { return (double)(as_integer(l) & as_integer(r)); }
-inline double bit_or(double l, double r)  { return (double)(as_integer(l) | as_integer(r)); }
-inline double bit_xor(double l, double r) { return (double)(as_integer(l) ^ as_integer(r)); }
-
-using esphome::wmbus_radio::to_bcd;
 
 //*****************************************************************************
 }  // namespace wmbus

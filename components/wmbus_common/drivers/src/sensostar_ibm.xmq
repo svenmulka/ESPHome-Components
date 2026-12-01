@@ -323,7 +323,7 @@ driver {
         field {
             name     = difference_max
             quantity = Temperature
-            info     = 'Maximum difference forward - return temperature.'
+            info     = 'Maximum absolute difference forward - return temperature.'
             match {
                 measurement_type = Maximum
                 vif_range        = TemperatureDifference

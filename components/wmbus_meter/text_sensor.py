@@ -1,3 +1,21 @@
+# *****************************************************************************
+# wmbus_meter - Text measurement sensors
+#
+# YAML configuration:
+#
+#   text_sensor:
+#     - platform: wmbus_meter
+#       parent_id:  <meter_id>       Required
+#       field:      <field_name>     Required
+#       name:       <sensor_name>    Optional
+#
+# Notes:
+#   - The field must be a text field supported by the meter driver.
+#   - The sensor is registered as a child of the referenced meter.
+#   - Additional standard ESPHome text_sensor options are supported.
+#
+# *****************************************************************************
+
 from esphome import codegen as cg
 from esphome.components import text_sensor
 from esphome.components.wmbus_common.drivers.loader import FieldKind

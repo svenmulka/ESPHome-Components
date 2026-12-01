@@ -4,6 +4,8 @@
  * 09.11.26 SM Hold RX metrics per packet / frame / telegram
  *             Hold RX metrics per meter
  *             Handle packets direct by transceiver.
+ * 26.11.26 SM Separate Frame and Metrics from packet, 
+ *             move it to wmbus_common/frame.h/.cpp 
  * 
  * TODO: Add more comments and hints of implementation.
  ******************************************************************************
@@ -20,7 +22,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
-#include "esphome/components/wmbus_common/records.h"
+#include "components/wmbus_common/frame.h"
 
 //*****************************************************************************
 namespace esphome { namespace wmbus_radio {
@@ -114,25 +116,10 @@ static const char* TAG = "wmbus";
  *   All lengths above refer to decoded bytes, not the
  *   number of encoded bytes transmitted over the air.
  */
+//*****************************************************************************
 
-/******************************************************************************
- * Samples the reception time using the system clock.
- *
- * The UTC timestamp remains unavailable until the system clock
- * contains a plausible calendar date.
- */
-Timestamp& Timestamp::sample_time()
-{
-    this->ts_ms = esphome::millis();
-
-    const std::time_t now = std::time(nullptr);
-
-    // Reject unsynchronized system time near the Unix epoch.
-    // 1704067200 == 2024-01-01 00:00:00 UTC
-    this->time = (now >= 1704067200) ? now : 0;
-
-    return *this;
-}
+using wmbus::to_uint16;
+using wmbus::to_uint32;
 
 //*****************************************************************************
 
@@ -162,25 +149,6 @@ const char* toString(BlockType type)
     default:
         return "x";
     }
-}
-
-//*****************************************************************************
-
-static
-uint16_t to_uint16(uint8_t v1, uint8_t v0)
-{
-    uint16_t val = ((uint16_t)v1 << 8) | ((uint16_t)v0);
-    return val;
-}
-
-static
-uint32_t to_uint32(uint8_t v3, uint8_t v2, uint8_t v1, uint8_t v0)
-{
-    uint32_t val = ((uint32_t)v3 << 24) 
-                 | ((uint32_t)v2 << 16)
-                 | ((uint32_t)v1 << 8 )
-                 | ((uint32_t)v0      );
-    return val;
 }
 
 //*****************************************************************************
@@ -582,7 +550,7 @@ const std::vector<uint8_t>& Packet::get_raw_data() const
 
 std::string Packet::as_hex()
 {
-    return format_hex(m_data);
+    return esphome::format_hex(m_data);
 }
 
 //*****************************************************************************
@@ -690,23 +658,19 @@ bool Packet::parse_header()
     // 4    4   address
     // 8    1   version
     // 9    1   type
-    m_header.l_field = header[0];
-    m_header.c_field = header[1];
-    m_header.m_field = to_uint16(header[2], header[3]);
-    m_header.a_field = to_uint32(header[4], header[5], header[6], header[7]);
-    m_header.v_field = header[8];
-    m_header.t_field = header[9];
+    uint8_t l_field = header[0];
+    uint8_t c_field = header[1];
 
     std::span<const uint8_t> data = header;
     m_header.dll_address = Address::parse(data.subspan(2).first<8>());
 
-    if (m_header.l_field == 0)
+    if (l_field == 0)
         return false;
     
-    if ((m_header.c_field != 0x44) && (m_header.c_field != 0x46))
+    if ((c_field != 0x44) && (c_field != 0x46))
         return false;
 
-    const size_t frame_bytes = m_format->frame_size(m_header.l_field);
+    const size_t frame_bytes = m_format->frame_size(l_field);
     const size_t total_wire_bytes = m_mode_handler->wire_size(frame_bytes);
     if (total_wire_bytes < HEAD_SIZE)
         return false;
@@ -718,7 +682,7 @@ bool Packet::parse_header()
 
 //*****************************************************************************
 
-std::optional<Frame> Packet::convert_to_frame()
+std::optional<wmbus::Frame> Packet::convert_to_frame()
 {
     std::vector<uint8_t> f_data = m_data;
 
@@ -771,149 +735,21 @@ std::optional<Frame> Packet::convert_to_frame()
         return {};
     }
 
+    using FrameType = wmbus::FrameType;
+    FrameType frame_type = FrameType::Unknown;
+    if (LinkMode::C1 == m_link_mode)
+    {
+        frame_type = (BlockType::A == m_block_type)
+            ? FrameType::WMBUS_C1A
+            : FrameType::WMBUS_C1B;
+    }
+    else if (LinkMode::T1 == m_link_mode)
+    {
+        frame_type = FrameType::WMBUS_T1A;
+    }
+
     m_status = 12;
-    return Frame(
-        std::move(f_data), 
-        m_link_mode, m_block_type, 
-        m_timestamp, m_header, m_rx_metrics
-        );
-}
-
-//*****************************************************************************
-
-Frame::Frame(std::vector<uint8_t> data, 
-    LinkMode lm, BlockType bt, 
-    const Timestamp&    timestamp, 
-    const FrameHeader&  header,
-    const RxMetrics&    rx_metrics
-)
-: m_data(std::move(data))
-, m_link_mode(lm), m_block_type(bt)
-, m_timestamp(timestamp)
-, m_header(header)
-, m_rx_metrics(rx_metrics)
-{
-    wmbus::Telegram telegram;
-    if (telegram.parse_envelope(as_raw()))
-    {
-        m_header.header_decoded = true;
-        m_header.dll_address = telegram.dll.address;
-        if (telegram.ell)
-            m_header.ell_address = telegram.ell->address;
-        if (telegram.tpl)
-            m_header.tpl_address = telegram.tpl->address;
-    }
-};
-
-//*****************************************************************************
-
-void Frame::mark_as_handled()
-{
-    m_frame_handlers_count++;
-}
-
-//*****************************************************************************
-
-uint8_t Frame::frame_handlers_count()
-{
-    return m_frame_handlers_count;
-}
-
-//*****************************************************************************
-
-std::vector<uint8_t>& Frame::data()
-{
-    return m_data;
-}
-
-std::span<const uint8_t> Frame::as_raw() const
-{
-    return m_data;
-}
-
-std::string Frame::as_hex()
-{
-    return format_hex(m_data);
-}
-
-//*****************************************************************************
-
-std::string Frame::as_rtlwmbus()
-{
-    const size_t time_repr_size = sizeof("YYYY-MM-DD HH:MM:SS.00Z");
-    char time_buffer[time_repr_size];
-    auto t = std::time(NULL);
-    std::strftime(time_buffer, time_repr_size, "%F %T.00Z", std::gmtime(&t));
-
-    auto output = std::string{};
-    output.reserve(2 + 5 + 24 + 1 + 4 + 5 + 2 * m_data.size() + 1);
-
-    output += toString(m_link_mode);            // size 2
-    output += ";1;1;";                          // size 5
-    output += time_buffer;                      // size 24
-    output += ';';                              // size 1
-    output += std::to_string(this->rssi_dbm()); // size up to 4
-    output += ";;;0x";                          // size 5
-    output += this->as_hex();                   // size 2 * frame.size()
-    output += "\n";                             // size 1
-
-    return output;
-}
-
-//*****************************************************************************
-
-std::string Frame::meter_id() const
-{
-    const wmbus::Address* address = m_header.sender();
-    return address
-        ? str_sprintf("%08x", (unsigned)address->id)
-        : "";
-}
-
-//*****************************************************************************
-
-std::string Frame::as_json() const
-{
-    using namespace wmbus;
-
-    JsonDocument doc;
-    JsonObject root = doc.to<JsonObject>();
-
-    root["type"] = "radio.frame";
-
-    if (m_timestamp.time.has_value())
-    {
-        root["timestamp"] = format_time(
-            (double)*m_timestamp.time, 
-            TimeFormat::TimestampUTC
-        );
-    }
-
-    root["ts_ms"]      = m_timestamp.ts_ms;
-    root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
-    root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;
-    root["lna_db"]     = (int)m_rx_metrics.radio.lna_db;
-    root["afc_valid"]  = m_rx_metrics.radio.afc_valid;
-    root["afc_hz"]     = m_rx_metrics.radio.afc_hz;
-    root["fei_hz"]     = m_rx_metrics.radio.fei_hz;
-    root["fei_dev_hz"] = m_rx_metrics.radio.fei_dev_hz;
-    root["fei_cnt"]    = m_rx_metrics.radio.fei_cnt;
-    root["irq"]        = to_bcd(m_rx_metrics.radio.irq);
-
-    root["mode"] = std::string(toString(m_link_mode))
-                 + std::string(toString(m_block_type));
-
-    if (m_header.dll_address)
-        root["dll_address"] = to_bcd(m_header.dll_address->id);
-    if (m_header.ell_address)
-        root["ell_address"] = to_bcd(m_header.ell_address->id);
-    if (m_header.tpl_address)
-        root["tpl_address"] = to_bcd(m_header.tpl_address->id);
-
-    std::string out;
-    serializeJson(doc, out);
-
-    return out;
+    return wmbus::Frame(std::move(f_data), frame_type, m_timestamp, m_rx_metrics);
 }
 
 //*****************************************************************************
@@ -925,7 +761,7 @@ std::string Packet::as_json() const
     JsonDocument doc;
     JsonObject root = doc.to<JsonObject>();
 
-    root["type"] = "radio.packet";
+    root["type"] = "wmbus.packet";
 
     if (m_timestamp.time.has_value())
     {
@@ -935,7 +771,7 @@ std::string Packet::as_json() const
         );
     }
 
-    root["ts_ms"]     = m_timestamp.ts_ms;
+    root["ts_ms"] = m_timestamp.ts_ms;
     
     root["noise_dbm"]  = (int)m_rx_metrics.radio.noise_dbm;
     root["rssi_dbm"]   = (int)m_rx_metrics.radio.rssi_dbm;

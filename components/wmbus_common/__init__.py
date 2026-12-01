@@ -1,3 +1,32 @@
+# *****************************************************************************
+# wmbus_common - Shared M-Bus and wireless M-Bus protocol library
+#
+# YAML configuration:
+#
+#   wmbus_common:
+#     id:       <component_id>    Optional
+#     drivers:                    Optional, default: []
+#       - name: <driver_name>     Required
+#         fields:                 Optional, default: all
+#           - <field_name>
+#
+# Alternative driver configuration:
+#
+#   drivers: all                  Include all available drivers
+#   drivers:                      Include selected drivers with all fields
+#     - <driver_name>
+#
+# Notes:
+#   - Provides common frame, telegram and meter decoding functionality.
+#   - Defines FrameSource for wmbus_radio, mbus and wmbus_meter.
+#   - Manages the wmbusmeters driver registry and generated source files.
+#   - Only requested drivers and measurement fields are included.
+#   - "all" selects every available driver or field, respectively.
+#   - A meter with "type: auto" requires compiled driver candidates.
+#   - The component is independent of the physical M-Bus transport.
+#
+# *****************************************************************************
+
 from pathlib import Path
 
 import esphome.config_validation as cv
@@ -14,9 +43,12 @@ AUTO_LOAD = ["json"]
 
 UPSTREAM_REF = (Path(__file__).parent / ".wmbusmeters_tag").read_text().strip()
 
-CONF_ALL = "all"
+CONF_ALL     = "all"
 CONF_DRIVERS = "drivers"
-CONF_FIELDS = "fields"
+CONF_FIELDS  = "fields"
+
+wmbus_ns    = cg.global_ns.namespace("wmbus")
+FrameSource = wmbus_ns.class_("FrameSource")
 
 wmbus_common_ns = cg.esphome_ns.namespace("wmbus_common")
 WMBusCommon = wmbus_common_ns.class_("WMBusCommon", cg.Component)
@@ -28,6 +60,8 @@ for driver_class in (Driver, AutoDriver):
 
 
 def maybe_all(replacements):
+    """Replace the 'all' keyword with the supplied driver or field list."""
+
     def validator(v):
         if v == CONF_ALL:
             return replacements
@@ -38,6 +72,8 @@ def maybe_all(replacements):
 
 
 def driver_field_validator(conf):
+    """Validate the requested fields against the selected meter driver."""
+
     driver = conf[CONF_NAME]
 
     conf[CONF_FIELDS] = cv.All(
@@ -68,6 +104,8 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 def validate_auto_has_candidates(config):
+    """Ensure automatic driver detection has compiled driver candidates."""
+
     if DriverManager.auto_requested and not DriverManager.registered_drivers:
         raise cv.Invalid(
             "a meter with 'type: auto' picks among the drivers this firmware "
